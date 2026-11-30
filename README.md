@@ -103,6 +103,7 @@ This repository uses pnpm workspaces and Turborepo:
 
 - `packages/markdoc` contains the published `@markdoc/markdoc` library, its tests, and build configuration.
 - `packages/next.js` contains the published `@markdoc/next.js` integration and its tests.
+- `packages/cli` contains the published `@markdoc/cli` command-line tool and its tests.
 - `apps/docs` contains the private documentation site deployed at [markdoc.dev](https://markdoc.dev).
 - `packages/*` is the home for additional packages.
 - `apps/*` is the home for applications.
