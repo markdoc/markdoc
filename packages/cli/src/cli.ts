@@ -10,7 +10,8 @@ const { version } = JSON.parse(
 export const cli = Cli.create('markdoc', {
   description: 'Validate Markdoc content against a project schema.',
   version,
-  // Projects install the CLI as a dependency, so it doesn't check for updates
+  // incur's update notice offers `--update`, which installs the CLI globally and
+  // leaves a project's own copy, and so the notice, as they were
   update: false,
   // One command needs no search step
   mcp: { tools: { discovery: 'direct' } },
