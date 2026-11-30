@@ -34,7 +34,9 @@ function. Check documented APIs against the installed package version.
 
 ## Verify the tag
 
-Validate and render a valid use with the real application config. Check an
+Validate and render a valid use with the real application config. When the
+schema is a `./markdoc` directory, run `markdoc check` from `@markdoc/cli` over
+content that uses the tag, adding `--json` for structured output. Check an
 invalid attribute or child shape and confirm the expected diagnostic. Exercise
 defaults and any custom transform, then run the application's relevant checks.
 Include its build when adding a component or changing schema loading.
