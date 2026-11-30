@@ -36,6 +36,9 @@ const ASSETS = [
 
 type Module = (typeof MODULES)[number];
 
+// The bundle entry requires `markdoc-schema:tags` and so on
+const SPECIFIER = 'markdoc-schema:';
+
 export type Project = {
   config: Config;
   tokenizer: InstanceType<typeof Markdoc.Tokenizer>;
@@ -113,13 +116,19 @@ async function loadModules(
   const entries = Object.entries(modules) as [Module, string][];
   if (entries.length === 0) return loaded;
 
-  // Each module is required lazily so that a failure can be attributed to it
+  // Each module is required lazily so that a failure can be attributed to it.
+  // The plugin resolves the specifiers, which keeps file paths out of the code.
   const contents = entries
-    .map(
-      ([name, file]) =>
-        `exports.${name} = () => require(${JSON.stringify(file)});`,
-    )
+    .map(([name]) => `exports.${name} = () => require('${SPECIFIER}${name}');`)
     .join('\n');
+  const schemaModules: esbuild.Plugin = {
+    name: 'markdoc-schema',
+    setup(build) {
+      build.onResolve({ filter: new RegExp(`^${SPECIFIER}`) }, (args) => ({
+        path: modules[args.path.slice(SPECIFIER.length) as Module]!,
+      }));
+    },
+  };
 
   const root = cacheDir(schemaDir, cwd);
   fs.mkdirSync(root, { recursive: true });
@@ -139,6 +148,7 @@ async function loadModules(
         packages: 'external',
         jsx: 'automatic',
         loader: Object.fromEntries(ASSETS.map((ext) => [ext, 'empty'])),
+        plugins: [schemaModules],
         outfile,
         sourcemap: 'inline',
         sourcesContent: false,
