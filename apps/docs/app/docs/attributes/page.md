@@ -12,7 +12,7 @@ You can pass values of type: `number`, `string`, `boolean`, JSON `array`, or JSO
 
 {% example %}
 
-```
+``` {% process=false %}
 {% city
    index=0
    name="San Francisco"
@@ -28,7 +28,7 @@ To pass attributes to a node, you can't use the HTML-like syntax. Instead, use _
 
 {% example %}
 
-```
+``` {% process=false %}
 {% table %}
 
 - Function {% width="25%" %}

@@ -35,7 +35,7 @@ export const group = {
 
 {% example %}
 
-```md
+```md {% process=false %}
 {% group items=[1, 2, 3] /%}
 ```
 
@@ -116,7 +116,7 @@ which can then be used in your document:
 
 {% example %}
 
-```md
+```md {% process=false %}
 {% switch $item %}
 
 {% case 1 %}
@@ -193,7 +193,7 @@ Finally, add IDs to the headings using ID [annotations](/docs/syntax#annotations
 
 {% example %}
 
-```md
+```md {% process=false %}
 # My header {% #my-id %}
 ```
 
@@ -304,7 +304,7 @@ and use the tags in your document.
 
 {% example %}
 
-```md
+```md {% process=false %}
 {% tabs %}
 
 {% tab label="React" %}

@@ -351,7 +351,7 @@ You need to create and register your own tags for `meta`, `title`, and so on.
 
 {% example %}
 
-```md
+```md {% process=false %}
 {% head %}
 
 Add custom `title` and `meta` tags here…
@@ -367,7 +367,7 @@ Renders a [Next.js `Link` component](https://nextjs.org/docs/api-reference/next/
 
 {% example %}
 
-```md
+```md {% process=false %}
 {% link href="/docs/getting-started" %}
 Getting started
 {% /link %}
@@ -381,7 +381,7 @@ Renders a [Next.js `Script` component](https://nextjs.org/docs/api-reference/nex
 
 {% example %}
 
-```md
+```md {% process=false %}
 {% script src="https://js.stripe.com/v3" /%}
 ```
 
