@@ -68,6 +68,9 @@ importers:
         specifier: ^5.1.7
         version: 5.1.7(react@19.3.1)
     devDependencies:
+      '@markdoc/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
       '@types/codemirror':
         specifier: ^5.60.18
         version: 5.60.18

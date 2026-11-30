@@ -23,6 +23,10 @@ projects and are not workspace packages.
 
 Run `pnpm build --filter=@markdoc/docs` for a production build and sitemap
 generation, or `pnpm lint --filter=@markdoc/docs` for the site's lint checks.
+Linting also validates the pages and partials against the site's schema with
+`markdoc check` from [`@markdoc/cli`](../../packages/cli). Markdoc parses tags in
+code fences, so when it reports errors in an example, add `{% process=false %}`
+to that fence.
 Next.js output is cached by the app's `turbo.json`.
 To regenerate the language specification, run `pnpm exec turbo run spec --filter=@markdoc/docs`.
 Run `pnpm test --filter=@markdoc/docs` to build the site and check every route,
