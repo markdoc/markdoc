@@ -98,6 +98,36 @@ Details: window is not defined
 
 Move that code into the component, or behind a check for the environment.
 
+## `markdoc schema`
+
+```sh
+markdoc schema [--schema-path <dir>]
+```
+
+Prints the tags, nodes, and functions that content can use, as validation sees
+them: Markdoc's built-ins merged with the project's schema, each marked with its
+`source`. Each tag and node lists the element or component it renders, its
+allowed children, whether it must be inline or self-closing, its slots, and its
+attributes with their type, default, allowed values, and error level. The report
+also lists the global attributes, the top-level variable names, and the partials.
+
+```text
+tags:
+  callout:
+    source: project
+    render: Callout
+    children[3]: paragraph,tag,list
+    attributes:
+      type:
+        type: String
+        default: note
+        matches[4]: caution,check,note,warning
+        errorLevel: critical
+```
+
+Allowed values that a schema computes from the config, or imports from a
+component, are printed as they resolve. Use `--json` for structured output.
+
 ## Agents
 
 The CLI is built on [incur](https://github.com/wevm/incur), which provides agent
@@ -105,8 +135,8 @@ integrations for its commands:
 
 - `markdoc --llms` and `markdoc --llms-full` print a manifest of the commands and
   their arguments.
-- `markdoc --mcp` starts a Model Context Protocol server over stdio with a
-  read-only `check` tool.
+- `markdoc --mcp` starts a Model Context Protocol server over stdio with
+  read-only `check` and `schema` tools.
 - `markdoc mcp add` registers that server with your agents, and `markdoc skills add`
   installs a skill that describes the CLI. Both install globally by default. For a
   project dependency, register the project's own CLI:

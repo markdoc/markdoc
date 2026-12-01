@@ -18,7 +18,9 @@ documents' structure and conventions. Fetch the relevant hosted docs as needed:
 ## Use the application's vocabulary
 
 - Check registered tags and their attributes before using them. `callout`,
-  `tabs`, and other components from example sites are not built-ins.
+  `tabs`, and other components from example sites are not built-ins. When the
+  schema is a `./markdoc` directory, `markdoc schema --json` from `@markdoc/cli`
+  lists them with their allowed values.
 - Use Markdoc tags, variables, and configured functions for dynamic content.
   JavaScript expressions and JSX do not replace Markdoc's expression syntax.
   The conditional separator is self-closing: `{% else /%}`.
