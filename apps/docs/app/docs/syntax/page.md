@@ -78,7 +78,7 @@ Similar to HTML, you can nest Markdoc tags, and customize them with [attributes]
 
 {% example %}
 
-```
+``` {% process=false %}
 {% tag %}
 Content
 {% /tag %}
@@ -97,7 +97,7 @@ With tags, you can use an HTML-like syntax:
 
 {% example %}
 
-```
+``` {% process=false %}
 {% city
    index=0
    name="San Francisco"
@@ -115,7 +115,7 @@ Because the HTML-like syntax doesn't work with nodes, we offer another option, c
 
 {% example %}
 
-```
+``` {% process=false %}
 {% table %}
 
 - Function {% width="25%" %}
@@ -172,7 +172,7 @@ Function parameters are comma-separated. Trailing commas aren't supported in fun
 
 {% example %}
 
-```
+``` {% process=false %}
 # {% titleCase($markdoc.frontmatter.title) %}
 
 {% if equals(1, 2) %}

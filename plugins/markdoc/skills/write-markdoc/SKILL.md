@@ -30,7 +30,11 @@ documents' structure and conventions. Fetch the relevant hosted docs as needed:
 
 ## Verify the content
 
-Validate changed documents with the application's real schema and variables,
-then render a representative page or fragment. Check both outcomes of changed
-conditionals and any partial arguments. Report schema errors with their source
-locations and follow the project's policy for warnings.
+Validate changed documents with the application's real schema and variables.
+When the schema is a `./markdoc` directory, as with `@markdoc/next.js`, run
+`markdoc check <changed files>` from `@markdoc/cli`, adding `--json` for
+structured output, and fix each diagnostic by its error ID. Otherwise, validate
+with the application's own config. Then render a representative page or
+fragment. Check both outcomes of changed conditionals and any partial arguments.
+Report schema errors with their source locations and follow the project's policy
+for warnings.
