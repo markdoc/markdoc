@@ -1,6 +1,6 @@
 {
   "name": "@markdoc/cli",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "author": "Stripe, LLC",
   "description": "Validate Markdoc content against a project schema",
   "license": "MIT",
