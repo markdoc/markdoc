@@ -1,6 +1,6 @@
 {
   "name": "@markdoc/next.js",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "author": "Stripe, Inc.",
   "description": "Markdoc plugin for Next.js",
   "license": "MIT",
@@ -44,7 +44,7 @@
     "vitest": "5.0.5"
   },
   "peerDependencies": {
-    "@markdoc/markdoc": "^0.6.0",
+    "@markdoc/markdoc": "^0.7.0",
     "next": "*",
     "react": "*"
   },
