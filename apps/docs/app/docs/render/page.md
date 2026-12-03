@@ -327,6 +327,40 @@ Run this command to install the **Markdoc** library:
 
 Handlers can also override standard elements, such as `table` or `pre`. They can't return Markdoc tags or unresolved variables.
 
+#### Render-time data
+
+Handlers often live in their own module, away from the request being served. Pass `data` to make render-time values, such as a base URL, available to every handler as `context.data`, however deeply it's nested. Anything that changes the content itself belongs in [`variables`](/docs/variables) when transforming.
+
+```js
+const markdown = Markdoc.renderers.md(content, {
+  data: { baseUrl: 'https://example.com' },
+  handlers: {
+    Card: (tag, { data, renderChildren }) =>
+      new Markdoc.Ast.Node(
+        'link',
+        { href: new URL(tag.attributes.href, data.baseUrl).href },
+        renderChildren(tag.children)
+      )
+  }
+});
+```
+
+#### Handling errors
+
+By default, an error thrown by a handler, or invalid nodes returned by one, stops rendering. To render the rest of the document instead, pass `onError`. It receives the error, the tag whose handler failed, and the handler context, and returns the nodes to render in place of that tag. Return nothing to omit the tag.
+
+```js
+const markdown = Markdoc.renderers.md(content, {
+  handlers,
+  onError(error, tag, { renderChildren }) {
+    console.error(`Could not render ${tag.name}`, error);
+    return renderChildren(tag.children);
+  }
+});
+```
+
+Errors are reported at the nearest failing tag, so the content around it still renders. An error thrown from `onError` stops rendering.
+
 #### Limitations
 
 - Tables render as compact GFM pipe tables with a single header row. Headerless tables get an empty header, and ragged rows are padded. Cell spans, nested tables, and block content inside cells (such as paragraphs, lists, and code blocks) can't be represented, so their text is kept in row order on a single line. Add a `table` handler if you need richer output.

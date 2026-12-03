@@ -86,6 +86,28 @@ const markdown = Markdoc.renderers.md(content, {
 Handlers may override standard elements, such as `table` or `pre`, and may not
 return Markdoc tags or unresolved variables.
 
+Pass `data` to make render-time values, such as a base URL, available to every
+handler as `context.data`. Values that change the content itself belong in
+`variables` when transforming.
+
+By default, an error thrown by a handler, or invalid nodes returned by one,
+aborts rendering. Pass `onError` to render the rest of the document instead. It
+receives the error, the tag whose handler failed, and the handler context, and
+returns nodes to render in place of the tag, or nothing to omit it. Errors are
+reported at the nearest failing tag, and errors thrown from `onError` abort
+rendering:
+
+```js
+const markdown = Markdoc.renderers.md(content, {
+  handlers,
+  data: { baseUrl: 'https://example.com' },
+  onError(error, tag, { renderChildren }) {
+    console.error(error);
+    return renderChildren(tag.children);
+  },
+});
+```
+
 Tables render as compact GFM pipe tables with a single header row. Headerless
 tables get an empty header, and ragged rows are padded. Cell spans, nested
 tables, and block content inside cells (such as paragraphs, lists, and code

@@ -378,6 +378,168 @@ Note with **bold**
     });
   });
 
+  describe('data', () => {
+    it('passes data to nested handlers', () => {
+      const content = tag('Outer', {}, [tag('Inner')]);
+      const seen: unknown[] = [];
+      const output = render(content, {
+        data: { audience: 'agents' },
+        handlers: {
+          Outer: (tag, { data, renderChildren }) => {
+            seen.push(data);
+            return new Ast.Node('blockquote', {}, renderChildren(tag.children));
+          },
+          Inner: (_, { data }) => {
+            seen.push(data);
+            return new Ast.Node('text', { content: data.audience });
+          },
+        },
+      });
+      expect(output).toEqual('> agents\n');
+      expect(seen).toEqual([{ audience: 'agents' }, { audience: 'agents' }]);
+      expect(seen[0]).toBe(seen[1]);
+    });
+
+    it('defaults to an empty object', () => {
+      const output = render(tag('X'), {
+        handlers: {
+          X: (_, { data }) =>
+            new Ast.Node('text', { content: JSON.stringify(data) }),
+        },
+      });
+      expect(output).toEqual('{}\n');
+    });
+  });
+
+  describe('onError', () => {
+    const fail = () => {
+      throw new Error('failed');
+    };
+    const text = (content: string) => new Ast.Node('text', { content });
+
+    it('renders the rest of the tree when a tag fails', () => {
+      const content = [
+        tag('p', {}, ['before']),
+        tag('Broken', {}, ['x']),
+        tag('p', {}, ['after']),
+      ];
+      const errors: unknown[] = [];
+      const output = render(content, {
+        handlers: { Broken: fail },
+        onError: (error, tag) => {
+          errors.push([(error as Error).message, tag.name]);
+        },
+      });
+      expect(output).toEqual('before\n\nafter\n');
+      expect(errors).toEqual([['failed', 'Broken']]);
+    });
+
+    it('renders returned fallback nodes in place of the tag', () => {
+      const content = tag('Broken', {}, ['child ', tag('em', {}, ['text'])]);
+      expect(
+        render(content, {
+          handlers: { Broken: fail },
+          onError: (_, tag, { renderChildren }) => renderChildren(tag.children),
+        }),
+      ).toEqual('child *text*\n');
+      expect(
+        render(content, {
+          handlers: { Broken: fail },
+          onError: () => text('[unavailable]'),
+        }),
+      ).toEqual('\\[unavailable\\]\n');
+    });
+
+    it('handles errors at the nearest failing tag', () => {
+      const content = tag('Outer', {}, [
+        tag('Broken'),
+        tag('Inner', {}, ['ok']),
+      ]);
+      const failed: string[] = [];
+      const output = render(content, {
+        handlers: {
+          Outer: (tag, { renderChildren }) =>
+            new Ast.Node('blockquote', {}, renderChildren(tag.children)),
+          Inner: (tag, { renderChildren }) =>
+            new Ast.Node('em', {}, renderChildren(tag.children)),
+          Broken: fail,
+        },
+        onError: (_, tag) => {
+          failed.push(tag.name);
+        },
+      });
+      expect(output).toEqual('> *ok*\n');
+      expect(failed).toEqual(['Broken']);
+    });
+
+    it('handles invalid handler output with the tag that returned it', () => {
+      const content = tag('Outer', {}, [tag('Bad')]);
+      const failed: [string, string][] = [];
+      const output = render(content, {
+        handlers: {
+          Outer: (tag, { renderChildren }) =>
+            new Ast.Node('paragraph', {}, [
+              text('a'),
+              ...renderChildren(tag.children),
+            ]),
+          Bad: () =>
+            new Ast.Node('paragraph', {}, [
+              new Ast.Node('tag', {}, [], 'callout'),
+            ]),
+        },
+        onError: (error, tag) => {
+          failed.push([tag.name, (error as Error).message]);
+        },
+      });
+      expect(output).toEqual('a\n');
+      expect(failed).toEqual([['Bad', expect.stringMatching(/"callout"/)]]);
+    });
+
+    it('rethrows by default', () => {
+      expect(() =>
+        render(tag('Broken'), { handlers: { Broken: fail } }),
+      ).toThrowError('failed');
+    });
+
+    it('aborts rendering when onError throws', () => {
+      const content = tag('Outer', {}, [tag('Broken')]);
+      let calls = 0;
+      const rethrown = new Error('rethrown');
+      expect(() =>
+        render(content, {
+          handlers: {
+            Outer: (tag, { renderChildren }) =>
+              new Ast.Node('blockquote', {}, renderChildren(tag.children)),
+            Broken: fail,
+          },
+          onError: () => {
+            calls++;
+            throw rethrown;
+          },
+        }),
+      ).toThrowError(rethrown);
+      expect(calls).toEqual(1);
+    });
+
+    it('aborts rendering when the fallback is invalid', () => {
+      expect(() =>
+        render(tag('Broken'), {
+          handlers: { Broken: fail },
+          onError: () => '**x**' as any,
+        }),
+      ).toThrowError(TypeError, /must return Markdoc AST nodes/);
+    });
+
+    it('does not handle invalid handler configuration', () => {
+      expect(() =>
+        render(tag('Bad'), {
+          handlers: { Bad: 'children!' as any },
+          onError: () => [],
+        }),
+      ).toThrowError(TypeError, /Invalid Markdown handler/);
+    });
+  });
+
   describe('escaping', () => {
     const values = [
       '*not em* _nor this_ ~~or this~~',

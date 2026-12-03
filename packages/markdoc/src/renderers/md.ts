@@ -3,7 +3,6 @@ import { formatMarkdown } from '../formatter';
 import Tag from '../tag';
 import type {
   MarkdownRenderContext,
-  MarkdownRenderHandler,
   MarkdownRenderOptions,
   Node,
   NodeType,
@@ -111,55 +110,101 @@ function isNode(value: unknown): value is Node {
   return Ast.isAst(value) && value.$$mdtype === 'Node';
 }
 
+// Wraps errors thrown from `onError` so that boundaries above let them through
+class Escalated {
+  constructor(readonly error: unknown) {}
+}
+
+const escalate = (error: unknown) =>
+  error instanceof Escalated ? error : new Escalated(error);
+
 /**
- * Converts a renderable tree to Markdown AST nodes, without normalization.
+ * Returns a function that converts a renderable tree to Markdown AST nodes,
+ * without normalization. Handler output is validated where it is returned, so
+ * that errors are reported to `onError` with the tag that caused them.
  */
-function convert(
-  content: RenderableTreeNodes,
-  handlers: Record<string, MarkdownRenderHandler>,
-): Node[] {
+function converter({
+  handlers = {},
+  data = {},
+  onError,
+}: MarkdownRenderOptions) {
+  // Nodes already validated, so nested handler output is checked only once
+  const validated = new WeakSet<Node>();
+
   const context: MarkdownRenderContext = {
-    renderChildren: (children) => convert(children, handlers),
+    data,
+    renderChildren: (children) => convert(children),
   };
 
-  if (typeof content === 'string' || typeof content === 'number')
-    return [node('text', { content: String(content) })];
-
-  if (Array.isArray(content))
-    return content.flatMap((child) => convert(child, handlers));
-
-  if (!Tag.isTag(content)) return [];
-
-  const { name } = content;
-  // biome-ignore lint/suspicious/noPrototypeBuiltins: Object.hasOwn requires ES2022; Markdoc targets ES2021.
-  const handler = Object.prototype.hasOwnProperty.call(handlers, name)
-    ? handlers[name]
-    : undefined;
-
-  if (handler === undefined) {
-    // biome-ignore lint/suspicious/noPrototypeBuiltins: Object.hasOwn requires ES2022; Markdoc targets ES2021.
-    const builtin = Object.prototype.hasOwnProperty.call(builtins, name)
-      ? builtins[name]
-      : undefined;
-    return builtin
-      ? builtin(content, context)
-      : context.renderChildren(content.children ?? []);
+  function validate(n: Node) {
+    if (validated.has(n)) return;
+    check(n);
+    for (const child of n.children ?? []) validate(child);
+    validated.add(n);
   }
 
-  if (handler === 'children')
-    return context.renderChildren(content.children ?? []);
-  if (handler === 'none') return [];
-  if (typeof handler !== 'function')
-    throw new TypeError(`Invalid Markdown handler for "${name}"`);
+  function output(result: Node | Node[], name: string): Node[] {
+    const nodes = Array.isArray(result) ? result : [result];
+    for (const n of nodes) {
+      if (!isNode(n))
+        throw new TypeError(
+          `Markdown handler for "${name}" must return Markdoc AST nodes`,
+        );
+      validate(n);
+    }
+    return nodes;
+  }
 
-  const result = handler(content, context);
-  const nodes = Array.isArray(result) ? result : [result];
-  for (const n of nodes)
-    if (!isNode(n))
-      throw new TypeError(
-        `Markdown handler for "${name}" must return Markdoc AST nodes`,
-      );
-  return nodes;
+  function handle(
+    tag: Tag,
+    handler: (tag: Tag, context: MarkdownRenderContext) => Node | Node[],
+  ): Node[] {
+    try {
+      return output(handler(tag, context), tag.name);
+    } catch (error) {
+      if (!onError || error instanceof Escalated) throw error;
+      try {
+        const fallback = onError(error, tag, context);
+        return fallback == null ? [] : output(fallback, tag.name);
+      } catch (error) {
+        throw escalate(error);
+      }
+    }
+  }
+
+  function convert(content: RenderableTreeNodes): Node[] {
+    if (typeof content === 'string' || typeof content === 'number')
+      return [node('text', { content: String(content) })];
+
+    if (Array.isArray(content)) return content.flatMap(convert);
+
+    if (!Tag.isTag(content)) return [];
+
+    const { name } = content;
+    // biome-ignore lint/suspicious/noPrototypeBuiltins: Object.hasOwn requires ES2022; Markdoc targets ES2021.
+    const handler = Object.prototype.hasOwnProperty.call(handlers, name)
+      ? handlers[name]
+      : undefined;
+
+    if (handler === undefined) {
+      // biome-ignore lint/suspicious/noPrototypeBuiltins: Object.hasOwn requires ES2022; Markdoc targets ES2021.
+      const builtin = Object.prototype.hasOwnProperty.call(builtins, name)
+        ? builtins[name]
+        : undefined;
+      return builtin
+        ? builtin(content, context)
+        : convert(content.children ?? []);
+    }
+
+    if (handler === 'children') return convert(content.children ?? []);
+    if (handler === 'none') return [];
+    if (typeof handler !== 'function')
+      throw new TypeError(`Invalid Markdown handler for "${name}"`);
+
+    return handle(content, handler);
+  }
+
+  return convert;
 }
 
 /*
@@ -420,10 +465,14 @@ function block(n: Node): Node[] {
 /**
  * Renders a transformed Markdoc tree as Markdown.
  */
-export default function render(
+export default function render<D = Record<string, any>>(
   content: RenderableTreeNodes,
-  options: MarkdownRenderOptions = {},
+  options: MarkdownRenderOptions<D> = {},
 ): string {
-  const nodes = convert(content, options.handlers ?? {});
-  return formatMarkdown(node('document', {}, blocks(nodes)));
+  try {
+    const nodes = converter(options as MarkdownRenderOptions)(content);
+    return formatMarkdown(node('document', {}, blocks(nodes)));
+  } catch (error) {
+    throw error instanceof Escalated ? error.error : error;
+  }
 }

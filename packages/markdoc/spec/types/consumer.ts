@@ -42,6 +42,21 @@ export const markdown: string = Markdoc.renderers.md(
 );
 export const namedMarkdown: string = renderers.md(transformed);
 
+export const withData: string = renderers.md<{ baseUrl: string }>(transformed, {
+  data: { baseUrl: 'https://example.com' },
+  handlers: {
+    Link: (_tag, { data }) =>
+      new Markdoc.Ast.Node('link', { href: data.baseUrl }, []),
+  },
+  onError: (_error, tag, { renderChildren }) => renderChildren(tag.children),
+});
+
+// @ts-expect-error Markdown data keeps its declared type.
+renderers.md<{ baseUrl: string }>(transformed, { data: { baseUrl: 1 } });
+
+// @ts-expect-error Markdown error handlers return AST nodes, not strings.
+renderers.md(transformed, { onError: () => '**failed**' });
+
 // @ts-expect-error Markdown handlers return AST nodes, not strings.
 renderers.md(transformed, { handlers: { Bad: () => '**bold**' } });
 

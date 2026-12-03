@@ -100,17 +100,33 @@ export type RenderableTreeNodes = RenderableTreeNode | RenderableTreeNode[];
 
 export type Scalar = Primitive | Scalar[] | { [key: string]: Scalar };
 
-export interface MarkdownRenderContext {
+export interface MarkdownRenderContext<D = Record<string, any>> {
+  /** The `data` passed to `render`, shared by every handler in the tree. */
+  data: D;
   renderChildren(content: RenderableTreeNodes): Node[];
 }
 
-export type MarkdownRenderHandler =
+export type MarkdownRenderHandler<D = Record<string, any>> =
   | 'children'
   | 'none'
-  | ((tag: Tag, context: MarkdownRenderContext) => Node | Node[]);
+  | ((tag: Tag, context: MarkdownRenderContext<D>) => Node | Node[]);
 
-export interface MarkdownRenderOptions {
-  handlers?: Record<string, MarkdownRenderHandler>;
+/**
+ * Called when a handler throws or returns content that cannot be rendered as
+ * Markdown. Returns the nodes to render in place of the tag, or nothing to omit
+ * it. Errors thrown from it abort rendering.
+ */
+export type MarkdownRenderErrorHandler<D = Record<string, any>> = (
+  error: unknown,
+  tag: Tag,
+  context: MarkdownRenderContext<D>,
+) => Node | Node[] | undefined;
+
+export interface MarkdownRenderOptions<D = Record<string, any>> {
+  handlers?: Record<string, MarkdownRenderHandler<D>>;
+  /** Render-time data passed to handlers as `context.data`. */
+  data?: D;
+  onError?: MarkdownRenderErrorHandler<D>;
 }
 
 export type SchemaChild = NodeType;
