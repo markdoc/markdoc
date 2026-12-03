@@ -139,6 +139,27 @@ const config = {
 
 {% /example %}
 
+## From the command line
+
+The `markdoc check` command in the [`@markdoc/cli`](https://github.com/markdoc/markdoc/tree/main/packages/cli) package validates files against your project's schema, so you can check content in continuous integration or from a coding agent. It loads the schema from a `markdoc` directory the way the [Next.js plugin](/docs/examples/nextjs) does, including the components that your tags import.
+
+```shell
+pnpm add -D @markdoc/cli
+pnpm exec markdoc check app
+```
+
+The command prints each error with its file and line, and exits with status 1 when any error is at level `error` or `critical`:
+
+```text
+files: 22
+errors: 1
+warnings: 0
+diagnostics[1]{file,line,level,id,message}:
+  app/docs/syntax/page.md,192,critical,attribute-value-invalid,"Attribute 'type' must match one of [\"caution\",\"check\",\"note\",\"warning\"]. Got 'nope' instead."
+```
+
+Add `--json` for structured output, or `--schema-path` to load the schema from another directory. See the [package README](https://github.com/markdoc/markdoc/tree/main/packages/cli#readme) for how the schema is loaded.
+
 ## Next steps
 
 - [Render content as HTML or React](/docs/render)

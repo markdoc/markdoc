@@ -11,7 +11,7 @@ Similar to React components and HTML elements, tags are composable, and you can 
 
 {% example %}
 
-```md
+```md {% process=false %}
 {% if true %}
 
 {% callout type="note" %}
@@ -32,7 +32,7 @@ Tags can be self-closing (similar to HTML). In this example, you'll see that the
 
 {% example %}
 
-```
+``` {% process=false %}
 {% image width=40 /%}
 ```
 
@@ -42,7 +42,7 @@ If your tag doesn't contain any new lines, then it's treated as an inline tag. I
 
 {% example %}
 
-```
+``` {% process=false %}
 {% code %}
 
 {% highlight %}Inline tag 1{% /highlight %}
@@ -135,7 +135,7 @@ Markdoc tables support rich text, including code samples and lists.
 
 {% example %}
 
-````
+```` {% process=false %}
 {% table %}
 * Foo
 * Bar
@@ -189,7 +189,7 @@ Explicitly set column and row span.
 
 {% example %}
 
-```
+``` {% process=false %}
 {% table %}
 ---
 * foo
@@ -205,7 +205,7 @@ Explicitly set column and row span.
 
 {% example %}
 
-```
+``` {% process=false %}
 {% table %}
 * Column 1 {% align="center" %}
 * Column 2
@@ -346,7 +346,7 @@ Now you can use your custom tag in your Markdoc content.
 
 {% example %}
 
-```md
+```md {% process=false %}
 {% callout title="Hey you!" icon="note" %}
 I have a message for you
 {% /callout %}

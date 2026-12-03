@@ -109,7 +109,7 @@ Markdoc doesn't support passing variables to certain [nodes](/docs/nodes), such 
 
 {% example %}
 
-```
+``` {% process=false %}
 {% link href=$variable %}Link{% /link %}
 ```
 

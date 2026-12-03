@@ -19,7 +19,7 @@ In CommonMark-compliant Markdown, any content that is indented by four spaces is
 When using nested tags in Markdoc, it can be helpful to indent the content inside of tags so that the level of depth is clear. To support arbitrary indentation, we have to disable the indent-based code blocks and modify several other markdown-it parsing rules that account for indent-based code blocks. Markdoc's tokenizer accepts an `allowIndentation` option that applies these changes:
 
 {% example %}
-```js
+```js {% process=false %}
 const example = `
 {% foo %}
   {% bar %}

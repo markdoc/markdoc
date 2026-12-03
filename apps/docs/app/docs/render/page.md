@@ -118,7 +118,7 @@ To render React, first create a renderable tree from your document calling `tran
 
 {% example %}
 
-```js
+```js {% process=false %}
 const tags = {
   callout: {
     render: 'Callout',

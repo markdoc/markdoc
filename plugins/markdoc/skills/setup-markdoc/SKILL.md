@@ -36,4 +36,7 @@ adapter, follow its installed API and existing loading convention.
 
 Validate and render a representative document with the real config, including
 any variables or partials used by the application. Check how diagnostics reach
-the author. Run the application's build when changing content loading or rendering.
+the author. When the schema is a `./markdoc` directory, as with `@markdoc/next.js`,
+add `@markdoc/cli` as a development dependency and a script that runs
+`markdoc check` over the content, so that CI reports invalid documents. Run the
+application's build when changing content loading or rendering.
