@@ -51,6 +51,50 @@ const markdown = Markdoc.renderers.md(content);
 
 Then serve `markdown` with `Content-Type: text/markdown` from whatever route you choose. See the [Markdown renderer](/docs/render#markdown) for how to convert your custom components with handlers.
 
+### Serving Markdown from a route
+
+A route that serves Markdown usually needs two more things.
+
+- **Absolute links.** Link destinations are kept as supplied, so a relative link such as `/docs/nodes` breaks once an agent reads the page somewhere other than your site. A handler can resolve it against the request's origin, but handlers often live in their own module, away from the request. Pass the origin as `data`, and every handler can read it from `context.data`.
+- **Partial output.** By default, an error in any handler stops rendering, and the whole page fails. Pass `onError` to log the error and render the rest of the page. Here, a component that fails falls back to its children, so its text still appears.
+
+```js
+const handlers = {
+  // Overrides the standard link, keyed by its rendered name
+  a: (tag, { data, renderChildren }) =>
+    new Markdoc.Ast.Node(
+      'link',
+      {
+        href: new URL(tag.attributes.href, data.origin).href,
+        title: tag.attributes.title
+      },
+      renderChildren(tag.children)
+    ),
+  Agents: 'children',
+  Humans: 'none'
+};
+
+export async function GET(request) {
+  const source = await loadPage(request); // Your own lookup
+  const content = Markdoc.transform(Markdoc.parse(source), config);
+
+  const markdown = Markdoc.renderers.md(content, {
+    handlers,
+    data: { origin: new URL(request.url).origin },
+    onError(error, tag, { renderChildren }) {
+      console.error(`Could not render ${tag.name} as Markdown`, error);
+      return renderChildren(tag.children);
+    }
+  });
+
+  return new Response(markdown, {
+    headers: { 'Content-Type': 'text/markdown; charset=utf-8' }
+  });
+}
+```
+
+Errors are reported at the nearest tag that failed, so the content around it is unaffected. Return nothing from `onError` to omit the tag instead, or throw to fail the request.
+
 ## Content for agents and humans
 
 Sometimes a page should say something different to an agent than to a person. An interactive widget means nothing in Markdown, but an agent might need a short description of what it does, or a pointer to an API it can call instead. Instructions such as "Click **Copy**" make sense only on the site.
