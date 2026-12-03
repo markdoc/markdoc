@@ -82,7 +82,7 @@ test('describes the check command to agents', async () => {
   const { stdout } = await markdoc(['--llms-full', '--format', 'json']);
   const [command, ...others] = JSON.parse(stdout).commands;
 
-  expect(others).toEqual([]);
+  expect(others.map((command: any) => command.name)).toEqual(['schema']);
   expect(command.name).toBe('check');
   expect(command.schema.args).toMatchObject({
     properties: { paths: { type: 'array' } },
@@ -99,4 +99,16 @@ test('checks the working directory when no paths are given', async () => {
 
   // content/ plus the partial in markdoc/partials
   expect(JSON.parse(stdout).files).toBe(4);
+});
+
+test('prints the schema that content can use', async () => {
+  const { code, stdout } = await markdoc(['schema', '--json']);
+  const schema = JSON.parse(stdout);
+
+  expect(code).toBe(0);
+  expect(schema.tags.callout.attributes.type.matches).toEqual([
+    'note',
+    'warning',
+  ]);
+  expect(schema.partials).toEqual(['header.md']);
 });

@@ -6,7 +6,9 @@ description: Create or update custom Markdoc tags, including their attributes, a
 # Create a Markdoc tag
 
 Find the application's tag registrations, renderer, and installed Markdoc
-version. Reuse a suitable existing tag when possible. Follow its schema module
+version. When the schema is a `./markdoc` directory, `markdoc schema --json`
+from `@markdoc/cli` lists the registered tags. Reuse a suitable existing tag
+when possible. Follow its schema module
 and component conventions, including those supplied by a framework adapter.
 
 Fetch the hosted [tag](https://markdoc.dev/docs/tags),
