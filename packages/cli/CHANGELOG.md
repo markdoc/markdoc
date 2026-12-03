@@ -1,5 +1,16 @@
 # @markdoc/cli
 
+## 0.2.0
+
+### Minor Changes
+
+- 761d949: Add `markdoc schema`, which prints the tags, nodes, functions, variables, and partials that content can use: Markdoc's built-ins merged with the project's schema, each marked with its source. Tags and nodes list their rendered component, allowed children, and attributes with their type, default, allowed values, and error level. Use `--json` for structured output, or the `schema` tool from `markdoc --mcp`.
+
+### Patch Changes
+
+- Updated dependencies [cc80ce2]
+  - @markdoc/markdoc@0.7.0
+
 ## 0.1.0
 
 ### Minor Changes

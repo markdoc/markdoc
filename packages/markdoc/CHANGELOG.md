@@ -1,5 +1,11 @@
 # @markdoc/markdoc
 
+## 0.7.0
+
+### Minor Changes
+
+- cc80ce2: Add `Markdoc.renderers.md`, which renders transformed content as Markdown (CommonMark with GFM tables and strikethrough), for example to serve docs to LLMs. Standard nodes render without configuration, and `handlers` convert custom components by their rendered name. `data` passes render-time values to handlers, and `onError` renders the rest of the document when a handler fails.
+
 ## 0.6.0
 
 ### Minor Changes
