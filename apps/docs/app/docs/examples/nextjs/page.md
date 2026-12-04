@@ -309,7 +309,7 @@ export default function App({ Component, pageProps }) {
 
 ## Serving Markdown
 
-App Router pages can also be served as Markdown, which is useful for LLMs and coding agents that read your docs. To turn it on, add an empty route file to your app:
+App Router pages can also be served as Markdown, which is useful for LLMs and coding agents that read your docs. To turn it on, add a route file to your app:
 
 ```
 app
@@ -322,10 +322,12 @@ app
         └── page.md
 ```
 
-The plugin compiles `route.md` into a route handler for all of your pages, so the file stays empty. Restart your dev server after adding it, and every page is also available:
+The plugin compiles `route.md` into a route handler for all of your pages, so the file can stay empty. Restart your dev server after adding it, and every page is also available:
 
 - at its `.md` URL, such as `/docs/getting-started.md`. The home page is `/.md` or `/index.md`.
 - at its usual URL, such as `/docs/getting-started`, when the request's `Accept` header prefers Markdown: `text/markdown` is listed before any `text/html`, or `text/plain` is listed first. Browsers keep getting HTML.
+
+A URL without a page returns a 404 with a short Markdown page that links to your home page. To write your own, such as one that points agents to your `llms.txt`, put Markdown in `route.md`. The plugin serves its content, as written, for those URLs.
 
 Markdown is prerendered when you build, using the [Markdown renderer](/docs/render#markdown). Pages you add during development are served right away. Responses use `Content-Type: text/markdown`, include a `Link` header pointing to the page's canonical URL, and send `Vary: Accept` so caches don't serve Markdown to browsers.
 

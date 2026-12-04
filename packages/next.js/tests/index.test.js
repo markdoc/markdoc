@@ -505,6 +505,31 @@ test('route.md compiles to a route serving every page as Markdown', async () => 
       params: Promise.resolve({path: ['nope']}),
     });
     expect(missing.status).toBe(404);
+    expect(missing.headers.get('Content-Type')).toBe('text/markdown; charset=utf-8');
+    expect(missing.headers.get('Vary')).toBe('Accept');
+    expect(await missing.text()).toBe(
+      "# Page not found\n\nThere's no page at this URL. Start from the [home page](/) to find the pages\nthat exist.\n"
+    );
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('route.md content is the Markdown served for URLs without a page', async () => {
+  const {context, dir} = markdownRouteContext(['page.md']);
+  const notFound = '# Not here\n\nSee the [index](/llms.txt) for every page.\n';
+  try {
+    const output = await callLoader(context, notFound);
+    const route = evaluate(output, context.resourcePath);
+
+    // The body doesn't repeat the path, so a URL can't add content such as links
+    const path = ['[spoof](https:', 'example.com)'];
+    const missing = await route.GET(new Request('http://localhost/markdoc/x'), {
+      params: Promise.resolve({path}),
+    });
+    expect(missing.status).toBe(404);
+    expect(missing.headers.get('Content-Type')).toBe('text/markdown; charset=utf-8');
+    expect(await missing.text()).toBe(notFound);
   } finally {
     fs.rmSync(dir, {recursive: true, force: true});
   }
