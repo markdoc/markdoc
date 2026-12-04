@@ -71,10 +71,19 @@ function hasSchemaEntry(schemaDir: string, name: string): boolean {
   }
 }
 
+// Served with a 404 for URLs without a page, unless the route file has content.
+// It doesn't repeat the requested path, which would let a URL write the response.
+const DEFAULT_NOT_FOUND = `# Page not found
+
+There's no page at this URL. Start from the [home page](/) to find the pages
+that exist.
+`;
+
 function markdownRoute(
   resourcePath: string,
   appDir: string,
-  extensions: string[]
+  extensions: string[],
+  notFound: string
 ): string {
   const pages = Object.entries(findPages(appDir, extensions))
     .map(
@@ -89,6 +98,8 @@ function markdownRoute(
 ${pages}
 };
 
+const notFound = ${toStringLiteral(notFound.trim() ? notFound : DEFAULT_NOT_FOUND)};
+
 export const dynamicParams = true;
 
 export function generateStaticParams() {
@@ -101,7 +112,13 @@ export async function GET(request, {params}) {
   const {path = []} = await params;
   const url = '/' + path.join('/');
   if (!Object.prototype.hasOwnProperty.call(pages, url)) {
-    return new Response('Not Found', {status: 404});
+    return new Response(notFound, {
+      status: 404,
+      headers: {
+        'Content-Type': 'text/markdown; charset=utf-8',
+        Vary: 'Accept',
+      },
+    });
   }
   const page = await pages[url]();
   return new Response(await page.getMarkdown(), {
@@ -192,7 +209,7 @@ async function load(this: LoaderContext, source: string): Promise<string> {
   ) {
     // New pages must appear in the route without restarting the dev server.
     this.addContextDependency(appDir);
-    return markdownRoute(this.resourcePath, appDir, extensions);
+    return markdownRoute(this.resourcePath, appDir, extensions, source);
   }
 
   const tokenizer = new Markdoc.Tokenizer(options);
