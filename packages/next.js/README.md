@@ -117,7 +117,7 @@ and `getServerSideProps` behavior is unchanged, including projects with both rou
 ## Serving Markdown
 
 App Router pages can also be served as Markdown, for example to LLMs and coding
-agents. Add an empty route file:
+agents. Add a route file, which can be empty:
 
 ```
 app
@@ -133,6 +133,10 @@ file exists, restart the dev server and each page is also available:
 - at its usual URL when the `Accept` header prefers Markdown: `text/markdown` is
   listed before any `text/html`, or `text/plain` is listed first. Browsers keep
   getting HTML.
+
+A URL without a page returns a 404 with a short Markdown page that links to the
+home page. To write your own, such as one that links to your `llms.txt`, put
+Markdown in `route.md`; the plugin serves its content, as written, for those URLs.
 
 Markdown is prerendered at build time with
 [`Markdoc.renderers.md`](https://markdoc.dev/docs/render#markdown), and pages added
