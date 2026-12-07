@@ -183,5 +183,71 @@ describe('Templating', () => {
         },
       ]);
     });
+
+    describe('with an unterminated string attribute', () => {
+      it('generates an error token', () => {
+        const example = 'a {% quote content="test /%} b';
+        const output = parseTags(example);
+        expect(output).toEqual([
+          { type: 'text', start: 0, end: 1, content: 'a ' },
+          {
+            type: 'error',
+            map: [1, 2],
+            position: { start: 3, end: 29 },
+            start: 2,
+            end: 27,
+            info: '{% quote content="test /%}',
+            meta: {
+              error: {
+                message: 'Unterminated string in tag attribute',
+                location: {
+                  start: { line: 1, character: 3 },
+                  end: { line: 1, character: 29 },
+                },
+              },
+            },
+          },
+          { type: 'text', start: 28, end: 29, content: ' b' },
+        ]);
+      });
+
+      it('leaves {% as text when there is no closing delimiter', () => {
+        const example = '{% foo bar="test"';
+        const output = parseTags(example);
+        expect(output).toEqual([
+          { type: 'text', start: 0, end: 16, content: example },
+        ]);
+      });
+
+      it('parses valid tags after the malformed one', () => {
+        const example = '{% bad content="oops /%} {% good /%}';
+        const output = parseTags(example);
+        expect(output.map((token) => token.type)).toEqual([
+          'text',
+          'error',
+          'text',
+          'tag',
+          'text',
+        ]);
+        expect(output[3]).toDeepEqualSubset({
+          type: 'tag',
+          info: '{% good /%}',
+          meta: { tag: 'good' },
+        });
+      });
+
+      it('keeps line numbers accurate when the error spans lines', () => {
+        const example = '{% foo bar="x\ny %}\n{% good /%}';
+        const output = parseTags(example, 4);
+        const error = output.find((token) => token.type === 'error');
+        const tag = output.find((token) => token.type === 'tag');
+        expect(error?.map).toEqual([5, 7]);
+        expect(error?.meta.error.location).toEqual({
+          start: { line: 5, character: 1 },
+          end: { line: 6, character: 5 },
+        });
+        expect(tag?.map).toEqual([7, 8]);
+      });
+    });
   });
 });

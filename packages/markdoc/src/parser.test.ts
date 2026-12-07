@@ -1003,6 +1003,53 @@ describe('Markdown parser', () => {
 
       expect(example.children[0].errors[0].id).toEqual('missing-closing');
     });
+
+    describe('with an unterminated string attribute', () => {
+      function parseErrors(example) {
+        return Array.from(convert(example).walk()).flatMap(
+          (node) => node.errors,
+        );
+      }
+
+      const expected = {
+        id: 'parse-error',
+        level: 'critical',
+        message: 'Unterminated string in tag attribute',
+      };
+
+      it('reports an error for a block-level tag', () => {
+        expect(parseErrors(`{% quote content="test /%}`)).toDeepEqualSubset([
+          expected,
+        ]);
+      });
+
+      it('reports an error for an inline tag', () => {
+        expect(
+          parseErrors(`Some {% quote content="test /%} text`),
+        ).toDeepEqualSubset([expected]);
+      });
+
+      it('reports an error for a tag in a fence', () => {
+        expect(
+          parseErrors(`
+          ${fence}
+          {% quote content="test /%}
+          ${fence}
+          `),
+        ).toDeepEqualSubset([expected]);
+      });
+
+      it('parses valid tags that follow it', () => {
+        const example = convert(`Some {% foo a="x /%} then {% bar /%}`);
+        const nodes = Array.from(example.walk());
+        expect(nodes.filter((node) => node.errors.length)).toHaveLength(1);
+        expect(nodes.find((node) => node.tag === 'bar')).toBeTruthy();
+      });
+
+      it('leaves {% as text when there is no closing delimiter', () => {
+        expect(parseErrors(`Some {% foo a="x text`)).toEqual([]);
+      });
+    });
   });
 
   describe('table parsing', () => {
