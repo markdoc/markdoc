@@ -23,6 +23,8 @@ export function isPromise(a: any): a is Promise<any> {
   return a && typeof a === 'object' && typeof a.then === 'function';
 }
 
+export const UNTERMINATED_STRING_ERROR = 'Unterminated string in tag attribute';
+
 export function findTagEnd(content: string, start = 0) {
   let state = STATES.normal;
   for (let pos = start; pos < content.length; pos++) {
@@ -115,8 +117,61 @@ export function parseTags(content: string, firstLine = 0): Token[] {
     const end = findTagEnd(content, pos);
 
     if (end == null) {
-      // If we cannot find the closing tag, we skip over it
-      pos = pos + OPEN.length;
+      // `findTagEnd` only fails to find a closing delimiter that exists
+      // later in the content when a string attribute is never closed, e.g.
+      // `{% foo bar="baz %}`. Report that as an error instead of silently
+      // treating the tag as text. With no closing delimiter at all, `{%` is
+      // not a Markdoc tag, so skip over it.
+      const close = content.indexOf(CLOSE, pos + OPEN.length);
+      if (close === -1) {
+        pos = pos + OPEN.length;
+        continue;
+      }
+
+      const tagEnd = close + CLOSE.length;
+      const text = content.slice(pos, tagEnd);
+      const lineStart = content.lastIndexOf('\n', pos);
+      const lastNewline = text.lastIndexOf('\n');
+      const newlines = text.split('\n').length - 1;
+      const startCharacter = pos - lineStart;
+      const endCharacter =
+        lastNewline === -1
+          ? startCharacter + text.length
+          : text.length - lastNewline;
+
+      output.push({
+        type: 'text',
+        start,
+        end: pos - 1,
+        content: content.slice(start, pos),
+      });
+
+      output.push({
+        type: 'error',
+        map: [line, line + newlines + 1],
+        position: {
+          start: startCharacter,
+          end: startCharacter + text.length,
+        },
+        start: pos,
+        end: tagEnd - 1,
+        info: text,
+        meta: {
+          error: {
+            message: UNTERMINATED_STRING_ERROR,
+            location: {
+              start: { line, character: startCharacter },
+              end: { line: line + newlines, character: endCharacter },
+            },
+          },
+        },
+      });
+
+      // Account for newlines inside the skipped text so later tokens keep
+      // accurate line numbers
+      line += newlines;
+      start = tagEnd;
+      pos = start - 1;
       continue;
     }
 

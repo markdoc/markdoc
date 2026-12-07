@@ -11,7 +11,13 @@ import Variable from '../../ast/variable';
 import { parse, SyntaxError } from '../../grammar/tag';
 
 import type { AttributeValue, Token } from '../../types';
-import { CLOSE, findTagEnd, OPEN, parseTags } from '../../utils';
+import {
+  CLOSE,
+  findTagEnd,
+  OPEN,
+  parseTags,
+  UNTERMINATED_STRING_ERROR,
+} from '../../utils';
 
 type StateWithDelimiters = (StateBlock | StateInline) & {
   delimiters?: Delimiter[];
@@ -103,7 +109,23 @@ function inline(state: StateInline, silent: boolean): boolean {
   if (!state.src.startsWith(OPEN, state.pos)) return false;
 
   const tagEnd = findTagEnd(state.src, state.pos);
-  if (!tagEnd) return false;
+  if (!tagEnd) {
+    // `findTagEnd` only misses a closing delimiter that exists later in the
+    // content when a string attribute is never closed, e.g.
+    // `{% foo bar="baz %}`. Report that as an error instead of silently
+    // treating the tag as text.
+    const close = state.src.indexOf(CLOSE, state.pos + OPEN.length);
+    if (close === -1) return false;
+
+    if (!silent) {
+      const token = state.push('error', '', 0);
+      token.info = state.src.slice(state.pos, close + CLOSE.length);
+      token.meta = { error: { message: UNTERMINATED_STRING_ERROR } };
+    }
+
+    state.pos = close + CLOSE.length;
+    return true;
+  }
 
   const content = state.src.slice(state.pos + OPEN.length, tagEnd);
   if (!silent) createToken(state, content.trim());
