@@ -415,3 +415,42 @@ func TestContext(t *testing.T) {
 		t.Errorf("Validate with a canceled context: %v, %v", errs, err)
 	}
 }
+
+// ast/walk.test.ts
+
+func TestDescendants(t *testing.T) {
+	shared := NewNode("node", nil, nil, "")
+	slot := NewNode("slot", nil, []*Node{shared}, "")
+	child := NewNode("paragraph", nil, []*Node{shared}, "")
+	childSlot := NewNode("slot", nil, nil, "")
+	child.Slots.Set("title", childSlot)
+	root := NewNode("document", nil, []*Node{child}, "")
+	root.Slots.Set("title", slot)
+
+	want := []*Node{slot, shared, child, childSlot, shared}
+	var got []*Node
+	for n := range root.Descendants() {
+		got = append(got, n)
+	}
+	var walked []*Node
+	root.Walk(func(n *Node) { walked = append(walked, n) })
+	for i, w := range want {
+		if i >= len(got) || got[i] != w || i >= len(walked) || walked[i] != w {
+			t.Fatalf("visit %d: Descendants %v, Walk %v", i, got, walked)
+		}
+	}
+	if len(got) != len(want) || len(walked) != len(want) {
+		t.Fatalf("visited %d and %d nodes, want %d", len(got), len(walked), len(want))
+	}
+
+	count := 0
+	for n := range root.Descendants() {
+		count++
+		if n == child {
+			break
+		}
+	}
+	if count != 3 {
+		t.Errorf("break after the third node visited %d", count)
+	}
+}

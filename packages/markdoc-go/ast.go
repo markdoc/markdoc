@@ -3,6 +3,7 @@ package markdoc
 import (
 	"bytes"
 	"fmt"
+	"iter"
 	"math"
 	"sort"
 	"strconv"
@@ -58,17 +59,35 @@ func NewNode(typ string, attributes *OrderedMap, children []*Node, tag string) *
 // Push appends a child node.
 func (n *Node) Push(child *Node) { n.Children = append(n.Children, child) }
 
-// Walk yields every descendant depth first, slots before children.
+// Walk calls fn for every descendant, depth first, slots before children.
+// To stop early, range over Descendants instead.
 func (n *Node) Walk(fn func(*Node)) {
-	var kids []*Node
+	for c := range n.Descendants() {
+		fn(c)
+	}
+}
+
+// Descendants yields every descendant in the order Walk visits them, like
+// the JS node.walk() generator. Breaking out of the loop stops the walk.
+func (n *Node) Descendants() iter.Seq[*Node] {
+	return func(yield func(*Node) bool) { n.descend(yield) }
+}
+
+// descend snapshots the node's slots and children before visiting them, as
+// JS does, so siblings added during the walk aren't visited but children
+// added to a node before it is reached are.
+func (n *Node) descend(yield func(*Node) bool) bool {
+	kids := make([]*Node, 0, n.Slots.Len()+len(n.Children))
 	for _, k := range n.Slots.Keys() {
 		kids = append(kids, n.Slots.Get(k).(*Node))
 	}
 	kids = append(kids, n.Children...)
 	for _, c := range kids {
-		fn(c)
-		c.Walk(fn)
+		if !yield(c) || !c.descend(yield) {
+			return false
+		}
 	}
+	return true
 }
 
 // AttributeValue is an attribute, class or ID set on a node with `{% %}`.
