@@ -18,7 +18,9 @@ documents' structure and conventions. Fetch the relevant hosted docs as needed:
 ## Use the application's vocabulary
 
 - Check registered tags and their attributes before using them. `callout`,
-  `tabs`, and other components from example sites are not built-ins.
+  `tabs`, and other components from example sites are not built-ins. When the
+  schema is a `./markdoc` directory, `markdoc schema --json` from `@markdoc/cli`
+  lists them with their allowed values.
 - Use Markdoc tags, variables, and configured functions for dynamic content.
   JavaScript expressions and JSX do not replace Markdoc's expression syntax.
   The conditional separator is self-closing: `{% else /%}`.
@@ -30,7 +32,11 @@ documents' structure and conventions. Fetch the relevant hosted docs as needed:
 
 ## Verify the content
 
-Validate changed documents with the application's real schema and variables,
-then render a representative page or fragment. Check both outcomes of changed
-conditionals and any partial arguments. Report schema errors with their source
-locations and follow the project's policy for warnings.
+Validate changed documents with the application's real schema and variables.
+When the schema is a `./markdoc` directory, as with `@markdoc/next.js`, run
+`markdoc check <changed files>` from `@markdoc/cli`, adding `--json` for
+structured output, and fix each diagnostic by its error ID. Otherwise, validate
+with the application's own config. Then render a representative page or
+fragment. Check both outcomes of changed conditionals and any partial arguments.
+Report schema errors with their source locations and follow the project's policy
+for warnings.

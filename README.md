@@ -46,6 +46,77 @@ return Markdoc.renderers.react(content, React);
 
 Check out [our docs](https://markdoc.dev/docs) for more guidance on how to use Markdoc.
 
+### Rendering Markdown
+
+`Markdoc.renderers.md` renders the same transformed content as Markdown
+(CommonMark with GFM tables and strikethrough), for example to serve docs to
+LLMs or other plain-text consumers:
+
+```js
+const ast = Markdoc.parse(doc);
+const content = Markdoc.transform(ast, config);
+const markdown = Markdoc.renderers.md(content);
+```
+
+The renderer takes the output of `Markdoc.transform`, so variables, conditionals,
+and partials are already resolved. A string passed to the renderer is treated as
+literal text, not as Markdoc source. Information removed during transformation,
+such as frontmatter, annotations, and the original whitespace or Markdown
+markers, is not reconstructed. The output is Markdown, not markup-free text:
+literal text is escaped so that it keeps its meaning.
+
+Standard Markdoc nodes render without configuration. Other elements, including
+custom components, render their children. To convert a component differently,
+add a handler keyed by its rendered name (`Tag.name`, such as `Callout`, rather
+than the source tag name `callout`). Handlers return Markdown AST nodes built
+with `Markdoc.Ast.Node`; `'children'` renders only the children and `'none'`
+omits the whole subtree:
+
+```js
+const markdown = Markdoc.renderers.md(content, {
+  handlers: {
+    Callout: (tag, { renderChildren }) =>
+      new Markdoc.Ast.Node('blockquote', {}, renderChildren(tag.children)),
+    Layout: 'children',
+    CopyButton: 'none',
+  },
+});
+```
+
+Handlers may override standard elements, such as `table` or `pre`, and may not
+return Markdoc tags or unresolved variables.
+
+Pass `data` to make render-time values, such as a base URL, available to every
+handler as `context.data`. Values that change the content itself belong in
+`variables` when transforming.
+
+By default, an error thrown by a handler, or invalid nodes returned by one,
+aborts rendering. Pass `onError` to render the rest of the document instead. It
+receives the error, the tag whose handler failed, and the handler context, and
+returns nodes to render in place of the tag, or nothing to omit it. Errors are
+reported at the nearest failing tag, and errors thrown from `onError` abort
+rendering:
+
+```js
+const markdown = Markdoc.renderers.md(content, {
+  handlers,
+  data: { baseUrl: 'https://example.com' },
+  onError(error, tag, { renderChildren }) {
+    console.error(error);
+    return renderChildren(tag.children);
+  },
+});
+```
+
+Tables render as compact GFM pipe tables with a single header row. Headerless
+tables get an empty header, and ragged rows are padded. Cell spans, nested
+tables, and block content inside cells (such as paragraphs, lists, and code
+blocks) cannot be represented, so their text is kept in row order on a single
+line; use a `table` handler for richer output.
+
+The Markdown renderer does not sanitize HTML or validate URLs: link and image
+destinations are kept as supplied, including relative URLs.
+
 ### Agent skills
 
 The [Markdoc agent plugin](https://github.com/markdoc/markdoc/tree/main/plugins/markdoc)
@@ -103,6 +174,7 @@ This repository uses pnpm workspaces and Turborepo:
 
 - `packages/markdoc` contains the published `@markdoc/markdoc` library, its tests, and build configuration.
 - `packages/next.js` contains the published `@markdoc/next.js` integration and its tests.
+- `packages/cli` contains the published `@markdoc/cli` command-line tool and its tests.
 - `apps/docs` contains the private documentation site deployed at [markdoc.dev](https://markdoc.dev).
 - `packages/*` is the home for additional packages.
 - `apps/*` is the home for applications.
