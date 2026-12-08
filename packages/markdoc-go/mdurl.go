@@ -1,8 +1,9 @@
 package markdoc
 
 // Ports of the markdown-it helpers Markdoc's tokens depend on: unescapeAll,
-// entity decoding, normalizeLink, normalizeLinkText and validateLink.
-// Punycode hostname recoding is not implemented in this spike.
+// entity decoding, normalizeLink, normalizeLinkText and validateLink, with
+// mdurl's encode and decode. url.go has mdurl's parse and format and
+// the punycode they recode hostnames with.
 
 import (
 	"fmt"
@@ -103,12 +104,39 @@ func validateLink(url string) bool {
 	return true
 }
 
+const (
+	mdurlEncodeDefaultChars = ";/?:@&=+$,-_.!~*'()#"
+	mdurlDecodeDefaultChars = ";/?:@&=+$,#"
+)
+
+// normalizeLink is markdown-it's normalizeLink: it punycodes the hostname
+// and percent-encodes each part of the URL.
 func normalizeLink(url string) string {
-	return mdurlEncode(url, ";/?:@&=+$,-_.!~*'()#")
+	u := mdurlParse(url)
+	if recodeHostname(u) {
+		if h, err := punycodeToASCII(u.hostname); err == nil {
+			u.hostname = h
+		}
+	}
+	u.auth = mdurlEncode(u.auth, mdurlEncodeDefaultChars)
+	u.hostname = mdurlEncode(u.hostname, mdurlEncodeDefaultChars)
+	u.pathname = mdurlEncode(u.pathname, mdurlEncodeDefaultChars)
+	u.search = mdurlEncode(u.search, mdurlEncodeDefaultChars)
+	u.hash = mdurlEncode(u.hash, mdurlEncodeDefaultChars)
+	return mdurlFormat(u)
 }
 
+// normalizeLinkText is markdown-it's normalizeLinkText: it decodes a
+// punycoded hostname and percent-encoded characters other than reserved
+// ones and `%`.
 func normalizeLinkText(url string) string {
-	return mdurlDecode(url, ";/?:@&=+$,#")
+	u := mdurlParse(url)
+	if recodeHostname(u) {
+		if h, err := punycodeToUnicode(u.hostname); err == nil {
+			u.hostname = h
+		}
+	}
+	return mdurlDecode(mdurlFormat(u), mdurlDecodeDefaultChars+"%")
 }
 
 func isHex(b byte) bool {
@@ -167,7 +195,7 @@ func mdurlDecode(s, exclude string) string {
 		for k < len(bytes) {
 			if bytes[k] < 0x80 {
 				if strings.IndexByte(exclude, bytes[k]) >= 0 {
-					b.WriteString(s[i+k*3 : i+k*3+3])
+					fmt.Fprintf(&b, "%%%02X", bytes[k])
 				} else {
 					b.WriteByte(bytes[k])
 				}
