@@ -5,6 +5,7 @@ package markdoc
 // validate entry points in index.ts.
 
 import (
+	"context"
 	"fmt"
 
 	"markdoc.dev/markdoc/internal/js"
@@ -80,7 +81,7 @@ func (n *Node) FindSchema(config *Config) *Schema {
 
 // TransformAttributes returns the node's attributes as they are rendered:
 // renamed, transformed by custom types, with defaults and slots filled in.
-func (n *Node) TransformAttributes(config *Config) (*OrderedMap, error) {
+func (n *Node) TransformAttributes(ctx context.Context, config *Config) (*OrderedMap, error) {
 	schema := n.FindSchema(config)
 	output := NewOrderedMap()
 
@@ -98,7 +99,7 @@ func (n *Node) TransformAttributes(config *Config) (*OrderedMap, error) {
 		}
 		if _, isUnion := attr.Type.(*unionType); !isUnion {
 			if t, ok := attr.Type.(AttributeTransformer); ok {
-				v = t.Transform(v, config)
+				v = t.Transform(ctx, v, config)
 			}
 		}
 		if js.IsUndefined(v) && attr.Default != nil {
@@ -120,7 +121,7 @@ func (n *Node) TransformAttributes(config *Config) (*OrderedMap, error) {
 				name = slot.Name
 			}
 			if s, ok := n.Slots.Get(slot.Name).(*Node); ok && s != nil {
-				v, err := s.Transform(config)
+				v, err := s.Transform(ctx, config)
 				if err != nil {
 					return nil, err
 				}
@@ -133,14 +134,14 @@ func (n *Node) TransformAttributes(config *Config) (*OrderedMap, error) {
 
 // TransformChildren transforms the node's children. Children that
 // transform to []any are spliced in, as JS flatMap does.
-func (n *Node) TransformChildren(config *Config) ([]any, error) {
-	return transformNodes(n.Children, config)
+func (n *Node) TransformChildren(ctx context.Context, config *Config) ([]any, error) {
+	return transformNodes(ctx, n.Children, config)
 }
 
-func transformNodes(nodes []*Node, config *Config) ([]any, error) {
+func transformNodes(ctx context.Context, nodes []*Node, config *Config) ([]any, error) {
 	children := []any{}
 	for _, child := range nodes {
-		v, err := child.Transform(config)
+		v, err := child.Transform(ctx, config)
 		if err != nil {
 			return nil, err
 		}
@@ -161,13 +162,16 @@ func appendFlat(out []any, v any) []any {
 // Transform, or else into a Tag named by its schema's Render. It does not
 // resolve variables or add the built-in schemas; the Transform function
 // does both.
-func (n *Node) Transform(config *Config) (any, error) {
+func (n *Node) Transform(ctx context.Context, config *Config) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	schema := n.FindSchema(config)
 	if schema != nil && schema.Transform != nil {
-		return schema.Transform(n, config)
+		return schema.Transform(ctx, n, config)
 	}
 
-	children, err := n.TransformChildren(config)
+	children, err := n.TransformChildren(ctx, config)
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +179,7 @@ func (n *Node) Transform(config *Config) (any, error) {
 		return children, nil
 	}
 
-	attributes, err := n.TransformAttributes(config)
+	attributes, err := n.TransformAttributes(ctx, config)
 	if err != nil {
 		return nil, err
 	}
@@ -184,24 +188,24 @@ func (n *Node) Transform(config *Config) (any, error) {
 
 // Resolve returns a copy of the node with variables and functions in its
 // attributes replaced by their values, recursively.
-func (n *Node) Resolve(config *Config) (*Node, error) {
+func (n *Node) Resolve(ctx context.Context, config *Config) (*Node, error) {
 	out := *n
 	out.Children = make([]*Node, len(n.Children))
 	for i, child := range n.Children {
-		c, err := child.Resolve(config)
+		c, err := child.Resolve(ctx, config)
 		if err != nil {
 			return nil, err
 		}
 		out.Children[i] = c
 	}
-	attributes, err := resolveValue(n.Attributes, config)
+	attributes, err := resolveValue(ctx, n.Attributes, config)
 	if err != nil {
 		return nil, err
 	}
 	out.Attributes = attributes.(*OrderedMap)
 	out.Slots = NewOrderedMap()
 	for _, k := range n.Slots.Keys() {
-		s, err := n.Slots.Get(k).(*Node).Resolve(config)
+		s, err := n.Slots.Get(k).(*Node).Resolve(ctx, config)
 		if err != nil {
 			return nil, err
 		}
@@ -211,18 +215,18 @@ func (n *Node) Resolve(config *Config) (*Node, error) {
 }
 
 // resolveValue resolves the variables and functions in a value.
-func resolveValue(v any, config *Config) (any, error) {
+func resolveValue(ctx context.Context, v any, config *Config) (any, error) {
 	switch v := v.(type) {
 	case *Node:
-		return v.Resolve(config)
+		return v.Resolve(ctx, config)
 	case *Variable:
-		return v.Resolve(config)
+		return v.Resolve(ctx, config)
 	case *Function:
-		return v.Resolve(config)
+		return v.Resolve(ctx, config)
 	case []any:
 		out := make([]any, len(v))
 		for i, x := range v {
-			r, err := resolveValue(x, config)
+			r, err := resolveValue(ctx, x, config)
 			if err != nil {
 				return nil, err
 			}
@@ -235,7 +239,7 @@ func resolveValue(v any, config *Config) (any, error) {
 		}
 		out := NewOrderedMap()
 		for _, k := range v.Keys() {
-			r, err := resolveValue(v.values[k], config)
+			r, err := resolveValue(ctx, v.values[k], config)
 			if err != nil {
 				return nil, err
 			}
@@ -245,7 +249,7 @@ func resolveValue(v any, config *Config) (any, error) {
 	case map[string]any:
 		out := make(map[string]any, len(v))
 		for k, x := range v {
-			r, err := resolveValue(x, config)
+			r, err := resolveValue(ctx, x, config)
 			if err != nil {
 				return nil, err
 			}
@@ -260,9 +264,9 @@ func resolveValue(v any, config *Config) (any, error) {
 // Config.VariableFunc, or the value at its path in Config.Variables.
 // Missing values are Undefined. Reading a property of nil is an error, as
 // it is a TypeError in JS.
-func (v *Variable) Resolve(config *Config) (any, error) {
+func (v *Variable) Resolve(ctx context.Context, config *Config) (any, error) {
 	if config != nil && config.VariableFunc != nil {
-		return config.VariableFunc(v.Path), nil
+		return config.VariableFunc(ctx, v.Path), nil
 	}
 	var obj any = Undefined
 	if config != nil && config.Variables != nil {
@@ -283,7 +287,7 @@ func (v *Variable) Resolve(config *Config) (any, error) {
 // Resolve calls the function's Transform with its resolved parameters. An
 // undefined function resolves to nil, and one without a Transform to
 // Undefined.
-func (f *Function) Resolve(config *Config) (any, error) {
+func (f *Function) Resolve(ctx context.Context, config *Config) (any, error) {
 	var fn *ConfigFunction
 	if config != nil {
 		fn = config.Functions[f.Name]
@@ -291,37 +295,43 @@ func (f *Function) Resolve(config *Config) (any, error) {
 	if fn == nil {
 		return nil, nil
 	}
-	params, err := resolveValue(f.Parameters, config)
+	params, err := resolveValue(ctx, f.Parameters, config)
 	if err != nil {
 		return nil, err
 	}
 	if fn.Transform == nil {
 		return Undefined, nil
 	}
-	return fn.Transform(params.(*OrderedMap), config)
+	return fn.Transform(ctx, params.(*OrderedMap), config)
 }
 
 // Resolve returns a copy of the AST with every variable and function
-// replaced by its value.
-func Resolve(node *Node, config *Config) (*Node, error) {
-	return node.Resolve(config)
+// replaced by its value. ctx is passed to VariableFunc and to function
+// Transform hooks.
+func Resolve(ctx context.Context, node *Node, config *Config) (*Node, error) {
+	return node.Resolve(ctx, config)
 }
 
 // Transform resolves the AST and transforms it into a renderable tree,
 // using the built-in nodes, tags and functions along with the config's.
-func Transform(node *Node, config *Config) (any, error) {
+// ctx is passed to every hook, and Transform stops with ctx.Err() once ctx
+// is done.
+func Transform(ctx context.Context, node *Node, config *Config) (any, error) {
 	config = mergeConfig(config)
-	resolved, err := node.Resolve(config)
+	resolved, err := node.Resolve(ctx, config)
 	if err != nil {
 		return nil, err
 	}
-	return resolved.Transform(config)
+	return resolved.Transform(ctx, config)
 }
 
 // Validate checks every node of the AST against its schema, using the
-// built-in nodes, tags and functions along with the config's.
-func Validate(node *Node, config *Config) []ValidateError {
-	return validateTree(node, mergeConfig(config))
+// built-in nodes, tags and functions along with the config's. ctx is passed
+// to every hook. The error is non-nil only when ctx is done before every
+// node is checked, in which case it is ctx.Err() and the errors found so far
+// are returned with it.
+func Validate(ctx context.Context, node *Node, config *Config) ([]ValidateError, error) {
+	return validateTree(ctx, node, mergeConfig(config))
 }
 
 // Markdoc bundles a config with the functions that use it, mirroring the JS
@@ -339,10 +349,16 @@ func (m *Markdoc) Parse(content string, opts ...ParseOption) *Node {
 }
 
 // Resolve resolves the AST with the Markdoc's config.
-func (m *Markdoc) Resolve(node *Node) (*Node, error) { return Resolve(node, m.Config) }
+func (m *Markdoc) Resolve(ctx context.Context, node *Node) (*Node, error) {
+	return Resolve(ctx, node, m.Config)
+}
 
 // Transform transforms the AST with the Markdoc's config.
-func (m *Markdoc) Transform(node *Node) (any, error) { return Transform(node, m.Config) }
+func (m *Markdoc) Transform(ctx context.Context, node *Node) (any, error) {
+	return Transform(ctx, node, m.Config)
+}
 
 // Validate validates the AST with the Markdoc's config.
-func (m *Markdoc) Validate(node *Node) []ValidateError { return Validate(node, m.Config) }
+func (m *Markdoc) Validate(ctx context.Context, node *Node) ([]ValidateError, error) {
+	return Validate(ctx, node, m.Config)
+}

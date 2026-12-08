@@ -1,6 +1,7 @@
 package md_test
 
 import (
+	"context"
 	"os"
 
 	"markdoc.dev/markdoc"
@@ -10,7 +11,7 @@ import (
 func ExampleRenderer() {
 	doc := markdoc.Parse("# Install\n\n{% callout %}\nRun `go get`.\n{% /callout %}\n")
 	config := &markdoc.Config{Tags: map[string]*markdoc.Schema{"callout": {Render: "Callout"}}}
-	tree, err := markdoc.Transform(doc, config)
+	tree, err := markdoc.Transform(context.Background(), doc, config)
 	if err != nil {
 		panic(err)
 	}

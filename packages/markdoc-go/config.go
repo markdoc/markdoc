@@ -1,6 +1,9 @@
 package markdoc
 
-import "regexp"
+import (
+	"context"
+	"regexp"
+)
 
 // Config holds the schemas, variables, functions and partials that Resolve,
 // Transform and Validate use, mirroring the JS Config. A nil *Config is the
@@ -15,7 +18,7 @@ type Config struct {
 	Variables map[string]any
 	// VariableFunc, if set, resolves every variable reference instead of
 	// Variables, as when JS config.variables is a function.
-	VariableFunc func(path []any) any
+	VariableFunc func(ctx context.Context, path []any) any
 	// Functions maps function names to their definitions.
 	Functions map[string]*ConfigFunction
 	// Partials maps file names to the documents the `partial` tag includes.
@@ -52,9 +55,9 @@ type Schema struct {
 	Inline *bool
 	// Transform, if set, replaces the default transform. It returns a *Tag,
 	// a scalar, nil, or []any of those.
-	Transform func(node *Node, config *Config) (any, error)
+	Transform func(ctx context.Context, node *Node, config *Config) (any, error)
 	// Validate, if set, adds errors after the built-in checks.
-	Validate func(node *Node, config *Config) []ValidationError
+	Validate func(ctx context.Context, node *Node, config *Config) []ValidationError
 	// Description documents the schema.
 	Description string
 }
@@ -79,7 +82,7 @@ type SchemaAttribute struct {
 	// Matches restricts the attribute's values.
 	Matches Matcher
 	// Validate, if set, adds errors for the attribute's value.
-	Validate func(value any, config *Config, name string) []ValidationError
+	Validate func(ctx context.Context, value any, config *Config, name string) []ValidationError
 	// ErrorLevel is the level of type and Matches errors. Empty means
 	// LevelError.
 	ErrorLevel Level
@@ -108,9 +111,9 @@ type ConfigFunction struct {
 	Parameters []SchemaAttribute
 	// Transform computes the function's value from its resolved parameters.
 	// Without it the function resolves to Undefined.
-	Transform func(parameters *OrderedMap, config *Config) (any, error)
+	Transform func(ctx context.Context, parameters *OrderedMap, config *Config) (any, error)
 	// Validate, if set, adds errors for a call.
-	Validate func(fn *Function, config *Config) []ValidationError
+	Validate func(ctx context.Context, fn *Function, config *Config) []ValidationError
 }
 
 // AttributeType is the type of an attribute's values. The built-in types
@@ -125,13 +128,13 @@ type AttributeType interface {
 // AttributeValidator is implemented by custom attribute types that check
 // values.
 type AttributeValidator interface {
-	Validate(value any, config *Config, name string) []ValidationError
+	Validate(ctx context.Context, value any, config *Config, name string) []ValidationError
 }
 
 // AttributeTransformer is implemented by custom attribute types that change
 // values before they are rendered.
 type AttributeTransformer interface {
-	Transform(value any, config *Config) any
+	Transform(ctx context.Context, value any, config *Config) any
 }
 
 type primitiveType string
@@ -172,7 +175,7 @@ type Matcher interface{ matcher() }
 
 type matchList []any
 type matchRegexp struct{ re *regexp.Regexp }
-type matchFunc func(*Config) Matcher
+type matchFunc func(context.Context, *Config) Matcher
 
 func (matchList) matcher()   {}
 func (matchRegexp) matcher() {}
@@ -186,7 +189,7 @@ func MatchRegexp(re *regexp.Regexp) Matcher { return matchRegexp{re} }
 
 // MatchFunc computes the Matcher from the config when validating. It may
 // return nil to accept every value.
-func MatchFunc(f func(*Config) Matcher) Matcher { return matchFunc(f) }
+func MatchFunc(f func(context.Context, *Config) Matcher) Matcher { return matchFunc(f) }
 
 // mergeConfig adds the built-in nodes, tags and functions to a config, as
 // the JS mergeConfig does.

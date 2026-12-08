@@ -3,6 +3,7 @@ package markdoc
 // A port of packages/markdoc/src/validator.ts.
 
 import (
+	"context"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -47,7 +48,7 @@ type typeResult struct {
 // ok reports whether the result is js.Truthy, as a list always is.
 func (r typeResult) ok() bool { return r.valid || r.isList }
 
-func validateType(t AttributeType, value any, config *Config, key string) typeResult {
+func validateType(ctx context.Context, t AttributeType, value any, config *Config, key string) typeResult {
 	if t == nil {
 		return typeResult{valid: true}
 	}
@@ -75,7 +76,7 @@ func validateType(t AttributeType, value any, config *Config, key string) typeRe
 	switch t := t.(type) {
 	case *unionType:
 		for _, u := range t.types {
-			if validateType(u, value, config, key).ok() {
+			if validateType(ctx, u, value, config, key).ok() {
 				return typeResult{valid: true}
 			}
 		}
@@ -83,7 +84,7 @@ func validateType(t AttributeType, value any, config *Config, key string) typeRe
 	case primitiveType:
 		return typeResult{valid: hasPrimitiveType(t, value)}
 	case AttributeValidator:
-		errs := t.Validate(value, config, key)
+		errs := t.Validate(ctx, value, config, key)
 		if errs == nil {
 			errs = []ValidationError{}
 		}
@@ -133,7 +134,7 @@ func isAst(v any) bool {
 	return false
 }
 
-func validateFunction(fn *Function, config *Config) []ValidationError {
+func validateFunction(ctx context.Context, fn *Function, config *Config) []ValidationError {
 	schema := config.Functions[fn.Name]
 	errors := []ValidationError{}
 
@@ -145,7 +146,7 @@ func validateFunction(fn *Function, config *Config) []ValidationError {
 	}
 
 	if schema.Validate != nil {
-		errors = append(errors, schema.Validate(fn, config)...)
+		errors = append(errors, schema.Validate(ctx, fn, config)...)
 	}
 
 	params := orderAttributes(schema.Parameters)
@@ -167,7 +168,7 @@ func validateFunction(fn *Function, config *Config) []ValidationError {
 			}
 
 			if param.Type != nil {
-				valid := validateType(param.Type, value, config, key)
+				valid := validateType(ctx, param.Type, value, config, key)
 				if !valid.ok() {
 					errors = append(errors, ValidationError{
 						ID: "parameter-type-invalid", Level: LevelError,
@@ -254,7 +255,7 @@ func includes(list []any, value any) bool {
 }
 
 // validateNode returns the errors for one node, without its descendants.
-func validateNode(node *Node, config *Config) []ValidationError {
+func validateNode(ctx context.Context, node *Node, config *Config) []ValidationError {
 	schema := node.FindSchema(config)
 	errors := append([]ValidationError{}, node.Errors...)
 
@@ -323,7 +324,7 @@ func validateNode(node *Node, config *Config) []ValidationError {
 			variable, isVar := value.(*Variable)
 			switch {
 			case isFn && config.Validation.ValidateFunctions:
-				errors = append(errors, validateFunction(fn, config)...)
+				errors = append(errors, validateFunction(ctx, fn, config)...)
 			case isVar && config.Variables != nil:
 				if !hasVariable(config.Variables, variable.Path) {
 					errors = append(errors, ValidationError{
@@ -337,7 +338,7 @@ func validateNode(node *Node, config *Config) []ValidationError {
 		}
 
 		if attrib.Type != nil {
-			valid := validateType(attrib.Type, value, config, key)
+			valid := validateType(ctx, attrib.Type, value, config, key)
 			if !valid.ok() {
 				errors = append(errors, ValidationError{
 					ID: "attribute-type-invalid", Level: level,
@@ -351,7 +352,7 @@ func validateNode(node *Node, config *Config) []ValidationError {
 
 		matches := attrib.Matches
 		if f, ok := matches.(matchFunc); ok {
-			matches = f(config)
+			matches = f(ctx, config)
 		}
 
 		switch m := matches.(type) {
@@ -372,7 +373,7 @@ func validateNode(node *Node, config *Config) []ValidationError {
 		}
 
 		if attrib.Validate != nil {
-			errors = append(errors, attrib.Validate(value, config, key)...)
+			errors = append(errors, attrib.Validate(ctx, value, config, key)...)
 		}
 	}
 
@@ -410,7 +411,7 @@ func validateNode(node *Node, config *Config) []ValidationError {
 	}
 
 	if schema.Validate != nil {
-		errors = append(errors, schema.Validate(node, config)...)
+		errors = append(errors, schema.Validate(ctx, node, config)...)
 	}
 
 	return errors
@@ -477,14 +478,18 @@ func toValidateError(node *Node, e ValidationError) ValidateError {
 }
 
 // validateTree validates every node depth first, slots before children,
-// setting ValidationConfig.Parents for each.
-func validateTree(content *Node, config *Config) []ValidateError {
+// setting ValidationConfig.Parents for each. It stops with ctx.Err() once
+// ctx is done.
+func validateTree(ctx context.Context, content *Node, config *Config) ([]ValidateError, error) {
 	output := []ValidateError{}
-	var walk func(node *Node, parents []*Node)
-	walk = func(node *Node, parents []*Node) {
+	var walk func(node *Node, parents []*Node) error
+	walk = func(node *Node, parents []*Node) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		updated := *config
 		updated.Validation.Parents = parents
-		for _, e := range validateNode(node, &updated) {
+		for _, e := range validateNode(ctx, node, &updated) {
 			output = append(output, toValidateError(node, e))
 		}
 		children := make([]*Node, 0, node.Slots.Len()+len(node.Children))
@@ -494,9 +499,12 @@ func validateTree(content *Node, config *Config) []ValidateError {
 		children = append(children, node.Children...)
 		next := append(append([]*Node{}, parents...), node)
 		for _, child := range children {
-			walk(child, next)
+			if err := walk(child, next); err != nil {
+				return err
+			}
 		}
+		return nil
 	}
-	walk(content, []*Node{})
-	return output
+	err := walk(content, []*Node{})
+	return output, err
 }

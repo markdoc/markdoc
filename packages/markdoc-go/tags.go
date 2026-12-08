@@ -1,6 +1,10 @@
 package markdoc
 
-import "markdoc.dev/markdoc/internal/js"
+import (
+	"context"
+
+	"markdoc.dev/markdoc/internal/js"
+)
 
 // A port of packages/markdoc/src/tags/ and functions/.
 
@@ -39,7 +43,7 @@ type condition struct {
 
 // transformIf renders the children of the first true branch of an `if` tag
 // and its `else` tags.
-func transformIf(node *Node, config *Config) (any, error) {
+func transformIf(ctx context.Context, node *Node, config *Config) (any, error) {
 	conditions := []condition{{condition: attributeOrUndefined(node, "primary")}}
 	for _, child := range node.Children {
 		if child.Type == "tag" && child.Tag == "else" {
@@ -55,7 +59,7 @@ func transformIf(node *Node, config *Config) (any, error) {
 	}
 	for _, c := range conditions {
 		if Truthy(c.condition) {
-			return transformNodes(c.children, config)
+			return transformNodes(ctx, c.children, config)
 		}
 	}
 	return []any{}, nil
@@ -66,7 +70,7 @@ type partialFileType struct{}
 
 func (partialFileType) TypeName() string { return "PartialFile" }
 
-func (partialFileType) Validate(value any, config *Config, _ string) []ValidationError {
+func (partialFileType) Validate(_ context.Context, value any, config *Config, _ string) []ValidationError {
 	if config != nil && config.Partials[js.ToString(value)] != nil {
 		return nil
 	}
@@ -78,7 +82,7 @@ func (partialFileType) Validate(value any, config *Config, _ string) []Validatio
 
 // transformPartial renders the partial named by the file attribute, with
 // its variables added to the config's.
-func transformPartial(node *Node, config *Config) (any, error) {
+func transformPartial(ctx context.Context, node *Node, config *Config) (any, error) {
 	file := attributeOrUndefined(node, "file")
 	var partial *Node
 	if config != nil {
@@ -108,17 +112,17 @@ func transformPartial(node *Node, config *Config) (any, error) {
 	}
 	scoped.Variables["$$partial:filename"] = file
 
-	resolved, err := partial.Resolve(&scoped)
+	resolved, err := partial.Resolve(ctx, &scoped)
 	if err != nil {
 		return nil, err
 	}
-	return resolved.TransformChildren(&scoped)
+	return resolved.TransformChildren(ctx, &scoped)
 }
 
 // Functions are the built-in functions: and, or, not, equals, default and
 // debug.
 var Functions = map[string]*ConfigFunction{
-	"and": {Transform: func(p *OrderedMap, _ *Config) (any, error) {
+	"and": {Transform: func(_ context.Context, p *OrderedMap, _ *Config) (any, error) {
 		_, values := objectEntries(p)
 		for _, v := range values {
 			if !Truthy(v) {
@@ -127,7 +131,7 @@ var Functions = map[string]*ConfigFunction{
 		}
 		return true, nil
 	}},
-	"or": {Transform: func(p *OrderedMap, _ *Config) (any, error) {
+	"or": {Transform: func(_ context.Context, p *OrderedMap, _ *Config) (any, error) {
 		_, values := objectEntries(p)
 		for _, v := range values {
 			if Truthy(v) {
@@ -138,11 +142,11 @@ var Functions = map[string]*ConfigFunction{
 	}},
 	"not": {
 		Parameters: []SchemaAttribute{{Name: "0", Required: true}},
-		Transform: func(p *OrderedMap, _ *Config) (any, error) {
+		Transform: func(_ context.Context, p *OrderedMap, _ *Config) (any, error) {
 			return !Truthy(p.Get("0")), nil
 		},
 	},
-	"equals": {Transform: func(p *OrderedMap, _ *Config) (any, error) {
+	"equals": {Transform: func(_ context.Context, p *OrderedMap, _ *Config) (any, error) {
 		_, values := objectEntries(p)
 		for _, v := range values {
 			if !strictEquals(v, values[0]) {
@@ -151,7 +155,7 @@ var Functions = map[string]*ConfigFunction{
 		}
 		return true, nil
 	}},
-	"default": {Transform: func(p *OrderedMap, _ *Config) (any, error) {
+	"default": {Transform: func(_ context.Context, p *OrderedMap, _ *Config) (any, error) {
 		var v any = Undefined
 		if p.Has("0") {
 			v = p.Get("0")
@@ -164,7 +168,7 @@ var Functions = map[string]*ConfigFunction{
 		}
 		return v, nil
 	}},
-	"debug": {Transform: func(p *OrderedMap, _ *Config) (any, error) {
+	"debug": {Transform: func(_ context.Context, p *OrderedMap, _ *Config) (any, error) {
 		var v any = Undefined
 		if p.Has("0") {
 			v = p.Get("0")

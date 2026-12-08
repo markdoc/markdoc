@@ -4,6 +4,7 @@ package markdoc
 // fixtures can't express. Each test names the JS test file it mirrors.
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -42,7 +43,7 @@ func assertJSON(t *testing.T, got, want any) {
 
 func mustTransform(t *testing.T, n *Node, c *Config) any {
 	t.Helper()
-	out, err := Transform(n, c)
+	out, err := Transform(context.Background(), n, c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +95,7 @@ func TestTransformBuiltInNodes(t *testing.T) {
 }
 
 func TestTransformFunctions(t *testing.T) {
-	foo := &Schema{Transform: func(*Node, *Config) (any, error) { return NewTag("foo", nil, nil), nil }}
+	foo := &Schema{Transform: func(context.Context, *Node, *Config) (any, error) { return NewTag("foo", nil, nil), nil }}
 	assertJSON(t,
 		mustTransform(t, NewNode("foo", nil, nil, ""), &Config{Nodes: map[string]*Schema{"foo": foo}}),
 		NewTag("foo", nil, nil))
@@ -104,8 +105,8 @@ func TestTransformFunctions(t *testing.T) {
 			{Name: "bar", Type: TypeString},
 			{Name: "test", Type: TypeNumber, Render: "example"},
 		},
-		Transform: func(n *Node, c *Config) (any, error) {
-			a, err := n.TransformAttributes(c)
+		Transform: func(ctx context.Context, n *Node, c *Config) (any, error) {
+			a, err := n.TransformAttributes(ctx, c)
 			return attrs("name", "foo", "attributes", a), err
 		},
 	}
@@ -113,9 +114,9 @@ func TestTransformFunctions(t *testing.T) {
 		mustTransform(t, NewNode("foo", attrs("bar", "baz", "test", 100.0), nil, ""), &Config{Nodes: map[string]*Schema{"foo": foo}}),
 		attrs("name", "foo", "attributes", attrs("bar", "baz", "example", 100.0)))
 
-	failing := &Schema{Transform: func(*Node, *Config) (any, error) { return nil, errors.New("boom") }}
+	failing := &Schema{Transform: func(context.Context, *Node, *Config) (any, error) { return nil, errors.New("boom") }}
 	doc := NewNode("document", nil, []*Node{NewNode("foo", nil, nil, "")}, "")
-	if _, err := Transform(doc, &Config{Nodes: map[string]*Schema{"foo": failing}}); err == nil || err.Error() != "boom" {
+	if _, err := Transform(context.Background(), doc, &Config{Nodes: map[string]*Schema{"foo": failing}}); err == nil || err.Error() != "boom" {
 		t.Errorf("a failing transform: got error %v", err)
 	}
 }
@@ -185,10 +186,10 @@ func TestResolveCopies(t *testing.T) {
 	config := &Config{
 		Variables: map[string]any{"value": "resolved"},
 		Functions: map[string]*ConfigFunction{"identity": {
-			Transform: func(p *OrderedMap, _ *Config) (any, error) { return p.Get("0"), nil },
+			Transform: func(_ context.Context, p *OrderedMap, _ *Config) (any, error) { return p.Get("0"), nil },
 		}},
 	}
-	resolved, err := node.Resolve(config)
+	resolved, err := node.Resolve(context.Background(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +216,7 @@ func TestVariableResolve(t *testing.T) {
 		"foo": map[string]any{"bar": "example", "baz": []any{1.0, map[string]any{"qux": "value"}, 2.0}},
 	}}
 	resolve := func(v *Variable, c *Config) any {
-		out, err := v.Resolve(c)
+		out, err := v.Resolve(context.Background(), c)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -231,7 +232,7 @@ func TestVariableResolve(t *testing.T) {
 		t.Errorf("missing path: %v", got)
 	}
 	var seen []any
-	fn := &Config{VariableFunc: func(path []any) any { seen = path; return "example" }}
+	fn := &Config{VariableFunc: func(_ context.Context, path []any) any { seen = path; return "example" }}
 	if got := resolve(&Variable{Path: []any{"foo", "bar"}}, fn); got != "example" || mustJSON(t, seen) != `["foo","bar"]` {
 		t.Errorf("resolution with a function: %v, path %v", got, seen)
 	}
@@ -249,7 +250,7 @@ func TestVariableResolve(t *testing.T) {
 	}
 
 	nullConfig := &Config{Variables: map[string]any{"n": nil}}
-	if _, err := (&Variable{Path: []any{"n", "prop"}}).Resolve(nullConfig); err == nil ||
+	if _, err := (&Variable{Path: []any{"n", "prop"}}).Resolve(context.Background(), nullConfig); err == nil ||
 		!strings.Contains(err.Error(), "Cannot read properties of null (reading 'prop')") {
 		t.Errorf("reading a property of null: %v", err)
 	}
@@ -260,7 +261,7 @@ func TestVariableResolve(t *testing.T) {
 func TestEqualsFunction(t *testing.T) {
 	example := &Function{Name: "equals", Parameters: attrs("0", &Variable{Path: []any{"foo"}}, "1", "bar")}
 	for value, want := range map[string]bool{"bar": true, "baz": false} {
-		got, err := example.Resolve(&Config{Functions: Functions, Variables: map[string]any{"foo": value}})
+		got, err := example.Resolve(context.Background(), &Config{Functions: Functions, Variables: map[string]any{"foo": value}})
 		if err != nil || got != want {
 			t.Errorf("equals with foo=%q: %v, %v", value, got, err)
 		}
@@ -347,5 +348,70 @@ func TestFormatMarkdown(t *testing.T) {
 		if _, err := formatMarkdown(v); err == nil {
 			t.Errorf("rejects Markdoc-only syntax: no error for %s", v.Type)
 		}
+	}
+}
+
+type ctxKey struct{}
+
+func TestContext(t *testing.T) {
+	ctx := context.WithValue(context.Background(), ctxKey{}, "value")
+	var seen []string
+	record := func(name string, ctx context.Context) {
+		if ctx.Value(ctxKey{}) == "value" {
+			seen = append(seen, name)
+		}
+	}
+	config := &Config{
+		Tags: map[string]*Schema{"foo": {
+			Attributes: []SchemaAttribute{{
+				Name: "bar",
+				Validate: func(ctx context.Context, _ any, _ *Config, _ string) []ValidationError {
+					record("attribute validate", ctx)
+					return nil
+				},
+				Matches: MatchFunc(func(ctx context.Context, _ *Config) Matcher {
+					record("matches", ctx)
+					return nil
+				}),
+			}},
+			Transform: func(ctx context.Context, node *Node, config *Config) (any, error) {
+				record("schema transform", ctx)
+				return node.TransformChildren(ctx, config)
+			},
+			Validate: func(ctx context.Context, _ *Node, _ *Config) []ValidationError {
+				record("schema validate", ctx)
+				return nil
+			},
+		}},
+		Functions: map[string]*ConfigFunction{"fn": {
+			Transform: func(ctx context.Context, _ *OrderedMap, _ *Config) (any, error) {
+				record("function transform", ctx)
+				return "x", nil
+			},
+		}},
+		VariableFunc: func(ctx context.Context, _ []any) any {
+			record("variable", ctx)
+			return "y"
+		},
+	}
+	doc := Parse("{% foo bar=\"z\" %}{% $v %} {% fn() %}{% /foo %}")
+	if _, err := Validate(ctx, doc, config); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Transform(ctx, doc, config); err != nil {
+		t.Fatal(err)
+	}
+	want := "matches,attribute validate,schema validate,variable,function transform,schema transform"
+	if got := strings.Join(seen, ","); got != want {
+		t.Errorf("hooks that saw ctx: %s, want %s", got, want)
+	}
+
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := Transform(canceled, doc, config); !errors.Is(err, context.Canceled) {
+		t.Errorf("Transform with a canceled context: %v", err)
+	}
+	if errs, err := Validate(canceled, doc, config); !errors.Is(err, context.Canceled) || len(errs) != 0 {
+		t.Errorf("Validate with a canceled context: %v, %v", errs, err)
 	}
 }

@@ -3,6 +3,7 @@ package markdoc
 // A port of packages/markdoc/src/schema.ts and schema-types/.
 
 import (
+	"context"
 	"math"
 	"strings"
 
@@ -22,14 +23,14 @@ var Nodes = map[string]*Schema{
 	"heading": {
 		Children:   []string{"inline"},
 		Attributes: []SchemaAttribute{{Name: "level", Type: TypeNumber, NoRender: true, Required: true}},
-		Transform: func(node *Node, config *Config) (any, error) {
+		Transform: func(ctx context.Context, node *Node, config *Config) (any, error) {
 			level, ok := node.Attributes.Get("level").(float64)
 			// The level becomes part of the tag name, so only accept h1-h6.
 			// Otherwise render the children without a wrapping element.
 			if !ok || level != math.Trunc(level) || level < 1 || level > 6 {
-				return node.TransformChildren(config)
+				return node.TransformChildren(ctx, config)
 			}
-			return transformTag("h"+js.FormatNumber(level), node, config, nil)
+			return transformTag(ctx, "h"+js.FormatNumber(level), node, config, nil)
 		},
 	},
 	"paragraph": {Render: "p", Children: []string{"inline"}},
@@ -48,11 +49,11 @@ var Nodes = map[string]*Schema{
 			{Name: "language", Type: TypeString, Render: "data-language"},
 			{Name: "process", Type: TypeBoolean, NoRender: true, Default: true},
 		},
-		Transform: func(node *Node, config *Config) (any, error) {
+		Transform: func(ctx context.Context, node *Node, config *Config) (any, error) {
 			if len(node.Children) > 0 {
-				return transformTag(renderName(node, config, "pre"), node, config, nil)
+				return transformTag(ctx, renderName(node, config, "pre"), node, config, nil)
 			}
-			return transformTag(renderName(node, config, "pre"), node, config, []any{attributeOrUndefined(node, "content")})
+			return transformTag(ctx, renderName(node, config, "pre"), node, config, []any{attributeOrUndefined(node, "content")})
 		},
 	},
 	"blockquote": {Render: "blockquote", Children: blockChildren},
@@ -64,12 +65,12 @@ var Nodes = map[string]*Schema{
 			{Name: "start", Type: TypeNumber},
 			{Name: "marker", Type: TypeString, NoRender: true},
 		},
-		Transform: func(node *Node, config *Config) (any, error) {
+		Transform: func(ctx context.Context, node *Node, config *Config) (any, error) {
 			name := "ul"
 			if js.Truthy(node.Attributes.Get("ordered")) {
 				name = "ol"
 			}
-			return transformTag(name, node, config, nil)
+			return transformTag(ctx, name, node, config, nil)
 		},
 	},
 	"hr":    {Render: "hr"},
@@ -120,19 +121,19 @@ var Nodes = map[string]*Schema{
 	"code": {
 		Render:     "code",
 		Attributes: []SchemaAttribute{{Name: "content", Type: TypeString, NoRender: true, Required: true}},
-		Transform: func(node *Node, config *Config) (any, error) {
-			return transformTag(renderName(node, config, "code"), node, config, []any{attributeOrUndefined(node, "content")})
+		Transform: func(ctx context.Context, node *Node, config *Config) (any, error) {
+			return transformTag(ctx, renderName(node, config, "code"), node, config, []any{attributeOrUndefined(node, "content")})
 		},
 	},
 	"text": {
 		Attributes: []SchemaAttribute{{Name: "content", Type: TypeString, Required: true}},
-		Transform: func(node *Node, _ *Config) (any, error) {
+		Transform: func(_ context.Context, node *Node, _ *Config) (any, error) {
 			return attributeOrUndefined(node, "content"), nil
 		},
 	},
 	"hardbreak": {Render: "br"},
 	"softbreak": {
-		Transform: func(*Node, *Config) (any, error) { return " ", nil },
+		Transform: func(context.Context, *Node, *Config) (any, error) { return " ", nil },
 	},
 	"comment": {Attributes: []SchemaAttribute{{Name: "content", Type: TypeString, Required: true}}},
 	"error":   {},
@@ -141,13 +142,13 @@ var Nodes = map[string]*Schema{
 
 // transformTag returns a Tag with the node's transformed attributes, and
 // either children or, if children is nil, the node's transformed children.
-func transformTag(name string, node *Node, config *Config, children []any) (any, error) {
-	attributes, err := node.TransformAttributes(config)
+func transformTag(ctx context.Context, name string, node *Node, config *Config, children []any) (any, error) {
+	attributes, err := node.TransformAttributes(ctx, config)
 	if err != nil {
 		return nil, err
 	}
 	if children == nil {
-		if children, err = node.TransformChildren(config); err != nil {
+		if children, err = node.TransformChildren(ctx, config); err != nil {
 			return nil, err
 		}
 	}
@@ -177,7 +178,7 @@ type classType struct{}
 
 func (classType) TypeName() string { return "Class" }
 
-func (classType) Validate(value any, _ *Config, key string) []ValidationError {
+func (classType) Validate(_ context.Context, value any, _ *Config, key string) []ValidationError {
 	if _, ok := value.(string); ok || isObject(value) {
 		return nil
 	}
@@ -187,7 +188,7 @@ func (classType) Validate(value any, _ *Config, key string) []ValidationError {
 	}}
 }
 
-func (classType) Transform(value any, _ *Config) any {
+func (classType) Transform(_ context.Context, value any, _ *Config) any {
 	if _, ok := value.(string); ok || !js.Truthy(value) {
 		return value
 	}
@@ -206,7 +207,7 @@ type idType struct{}
 
 func (idType) TypeName() string { return "Id" }
 
-func (idType) Validate(value any, _ *Config, _ string) []ValidationError {
+func (idType) Validate(_ context.Context, value any, _ *Config, _ string) []ValidationError {
 	if s, ok := value.(string); ok && s != "" && js.IsASCIILetter(s[0]) {
 		return nil
 	}
@@ -222,7 +223,7 @@ type conditionalType struct{}
 
 func (conditionalType) TypeName() string { return "ConditionalAttributeType" }
 
-func (conditionalType) Validate(value any, _ *Config, key string) []ValidationError {
+func (conditionalType) Validate(_ context.Context, value any, _ *Config, key string) []ValidationError {
 	if _, ok := value.(bool); ok || js.IsNullish(value) || isObject(value) {
 		return nil
 	}
@@ -231,3 +232,13 @@ func (conditionalType) Validate(value any, _ *Config, key string) []ValidationEr
 		Message: "Attribute '" + key + "' must be type 'boolean | object' (null or undefined are also allowed)",
 	}}
 }
+
+// The built-in types must keep implementing the interfaces that validate and
+// transform look up at run time.
+var (
+	_ AttributeValidator   = classType{}
+	_ AttributeTransformer = classType{}
+	_ AttributeValidator   = idType{}
+	_ AttributeValidator   = conditionalType{}
+	_ AttributeValidator   = partialFileType{}
+)

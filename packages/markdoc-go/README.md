@@ -35,12 +35,18 @@ config := &markdoc.Config{
 	},
 }
 
+ctx := context.Background()
 doc := markdoc.Parse(source)
-for _, e := range markdoc.Validate(doc, config) {
+errs, err := markdoc.Validate(ctx, doc, config)
+for _, e := range errs {
 	fmt.Println(e.Error.Message)
 }
-tree, err := markdoc.Transform(doc, config)
+tree, err := markdoc.Transform(ctx, doc, config)
 ```
+
+Validate and Transform pass `ctx` to every hook in the config, such as a
+schema's `Transform` or a function's, and stop with `ctx.Err()` once it is
+done.
 
 Markdoc's built-in nodes become tags such as `h1`, `p` and `strong`. Custom
 tags become the name their schema renders, here `Callout`, which a renderer's

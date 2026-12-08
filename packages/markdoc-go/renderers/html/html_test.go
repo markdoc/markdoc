@@ -3,6 +3,7 @@ package html_test
 // A port of packages/markdoc/src/renderers/html.test.ts.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -24,7 +25,7 @@ func attrs(kv ...any) *markdoc.OrderedMap {
 
 func transform(t *testing.T, n *markdoc.Node, c *markdoc.Config) any {
 	t.Helper()
-	out, err := markdoc.Transform(n, c)
+	out, err := markdoc.Transform(context.Background(), n, c)
 	if err != nil {
 		t.Fatal(err)
 	}

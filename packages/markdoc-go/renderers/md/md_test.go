@@ -5,6 +5,7 @@ package md_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"html"
 	"strings"
@@ -40,7 +41,7 @@ func newNode(typ string, children []*markdoc.Node, kv ...any) *markdoc.Node {
 
 func transform(t *testing.T, source string, config *markdoc.Config) any {
 	t.Helper()
-	tree, err := markdoc.Transform(markdoc.Parse(source), config)
+	tree, err := markdoc.Transform(context.Background(), markdoc.Parse(source), config)
 	if err != nil {
 		t.Fatal(err)
 	}

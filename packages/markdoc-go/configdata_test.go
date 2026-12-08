@@ -3,6 +3,7 @@ package markdoc
 // Builds configs from fixture data, mirroring scripts/configs.mjs.
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -89,7 +90,7 @@ func configFromData(raw json.RawMessage) (*Config, error) {
 					var h any
 					h, err = hook(x)
 					if err == nil {
-						a.Validate = h.(func(any, *Config, string) []ValidationError)
+						a.Validate = h.(func(context.Context, any, *Config, string) []ValidationError)
 					}
 				default:
 					err = fmt.Errorf("unknown attribute key %q", k)
@@ -153,12 +154,12 @@ func configFromData(raw json.RawMessage) (*Config, error) {
 				case "transform":
 					var h any
 					if h, err = hook(x); err == nil {
-						s.Transform = h.(func(*Node, *Config) (any, error))
+						s.Transform = h.(func(context.Context, *Node, *Config) (any, error))
 					}
 				case "validate":
 					var h any
 					if h, err = hook(x); err == nil {
-						s.Validate = h.(func(*Node, *Config) []ValidationError)
+						s.Validate = h.(func(context.Context, *Node, *Config) []ValidationError)
 					}
 				default:
 					err = fmt.Errorf("unknown schema key %q", k)
@@ -209,12 +210,12 @@ func configFromData(raw json.RawMessage) (*Config, error) {
 					case "transform":
 						var h any
 						if h, err = hook(x); err == nil {
-							fn.Transform = h.(func(*OrderedMap, *Config) (any, error))
+							fn.Transform = h.(func(context.Context, *OrderedMap, *Config) (any, error))
 						}
 					case "validate":
 						var h any
 						if h, err = hook(x); err == nil {
-							fn.Validate = h.(func(*Function, *Config) []ValidationError)
+							fn.Validate = h.(func(context.Context, *Function, *Config) []ValidationError)
 						}
 					default:
 						err = fmt.Errorf("unknown function key %q", fk)

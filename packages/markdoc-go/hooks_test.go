@@ -4,6 +4,7 @@ package markdoc
 // refer to with {$hook: name}.
 
 import (
+	"context"
 	"strings"
 
 	"markdoc.dev/markdoc/internal/js"
@@ -13,7 +14,7 @@ type linkType struct{}
 
 func (linkType) TypeName() string { return "Link" }
 
-func (linkType) Validate(value any, _ *Config, _ string) []ValidationError {
+func (linkType) Validate(_ context.Context, value any, _ *Config, _ string) []ValidationError {
 	if s, ok := value.(string); ok && strings.HasPrefix(s, "http") {
 		return nil
 	}
@@ -27,11 +28,11 @@ type bazLessThanFiveType struct{}
 
 func (bazLessThanFiveType) TypeName() string { return "BazLessThanFive" }
 
-func (bazLessThanFiveType) Validate(value any, config *Config, name string) []ValidationError {
-	return bazLessThanFive(value, config, name)
+func (bazLessThanFiveType) Validate(ctx context.Context, value any, config *Config, name string) []ValidationError {
+	return bazLessThanFive(ctx, value, config, name)
 }
 
-func bazLessThanFive(value any, _ *Config, name string) []ValidationError {
+func bazLessThanFive(_ context.Context, value any, _ *Config, name string) []ValidationError {
 	baz, _ := getProperty(value, "baz")
 	if n, ok := js.ToNumber(baz); ok && n < 5 {
 		return []ValidationError{{
@@ -46,7 +47,7 @@ type upperCaseStringType struct{}
 
 func (upperCaseStringType) TypeName() string { return "UpperCaseString" }
 
-func (upperCaseStringType) Transform(value any, _ *Config) any {
+func (upperCaseStringType) Transform(_ context.Context, value any, _ *Config) any {
 	if s, ok := value.(string); ok {
 		return strings.ToUpper(s)
 	}
@@ -57,7 +58,7 @@ type nonNullStringType struct{}
 
 func (nonNullStringType) TypeName() string { return "NonNullString" }
 
-func (nonNullStringType) Transform(value any, _ *Config) any {
+func (nonNullStringType) Transform(_ context.Context, value any, _ *Config) any {
 	if !js.Truthy(value) {
 		return ""
 	}
@@ -83,7 +84,7 @@ func testHooks() map[string]any {
 		"NonNullString":   nonNullStringType{},
 
 		// Attribute validate functions
-		"greaterThanTen": func(value any, _ *Config, _ string) []ValidationError {
+		"greaterThanTen": func(_ context.Context, value any, _ *Config, _ string) []ValidationError {
 			if n, ok := js.ToNumber(value); ok && n > 10 {
 				return nil
 			}
@@ -95,7 +96,7 @@ func testHooks() map[string]any {
 		"bazLessThanFive": bazLessThanFive,
 
 		// Schema validate functions
-		"headingInFoo": func(_ *Node, config *Config) []ValidationError {
+		"headingInFoo": func(_ context.Context, _ *Node, config *Config) []ValidationError {
 			for _, p := range config.Validation.Parents {
 				if p.Tag == "foo" {
 					return []ValidationError{{
@@ -106,7 +107,7 @@ func testHooks() map[string]any {
 			}
 			return nil
 		},
-		"parents": func(_ *Node, config *Config) []ValidationError {
+		"parents": func(_ context.Context, _ *Node, config *Config) []ValidationError {
 			names := []string{}
 			for _, p := range config.Validation.Parents {
 				if p.Tag != "" {
@@ -117,7 +118,7 @@ func testHooks() map[string]any {
 			}
 			return []ValidationError{{ID: "parents", Level: LevelInfo, Message: strings.Join(names, " > ")}}
 		},
-		"located": func(*Node, *Config) []ValidationError {
+		"located": func(context.Context, *Node, *Config) []ValidationError {
 			return []ValidationError{{
 				ID: "located", Level: LevelWarning, Message: "Located",
 				Location: &Location{
@@ -127,7 +128,7 @@ func testHooks() map[string]any {
 				HasLocation: true,
 			}}
 		},
-		"locatedInFile": func(*Node, *Config) []ValidationError {
+		"locatedInFile": func(context.Context, *Node, *Config) []ValidationError {
 			return []ValidationError{{
 				ID: "located", Level: LevelWarning, Message: "Located in another file",
 				Location: &Location{
@@ -140,10 +141,10 @@ func testHooks() map[string]any {
 		},
 
 		// Function transforms and validators
-		"upper": func(p *OrderedMap, _ *Config) (any, error) {
+		"upper": func(_ context.Context, p *OrderedMap, _ *Config) (any, error) {
 			return strings.ToUpper(js.ToString(attributeValue(p, "0"))), nil
 		},
-		"sum": func(p *OrderedMap, _ *Config) (any, error) {
+		"sum": func(_ context.Context, p *OrderedMap, _ *Config) (any, error) {
 			var total any = 0.0
 			_, values := objectEntries(p)
 			for _, v := range values {
@@ -151,11 +152,11 @@ func testHooks() map[string]any {
 			}
 			return total, nil
 		},
-		"keys": func(p *OrderedMap, _ *Config) (any, error) {
+		"keys": func(_ context.Context, p *OrderedMap, _ *Config) (any, error) {
 			return strings.Join(p.Keys(), ","), nil
 		},
-		"echo": func(p *OrderedMap, _ *Config) (any, error) { return p, nil },
-		"requireX": func(fn *Function, _ *Config) []ValidationError {
+		"echo": func(_ context.Context, p *OrderedMap, _ *Config) (any, error) { return p, nil },
+		"requireX": func(_ context.Context, fn *Function, _ *Config) []ValidationError {
 			if fn.Parameters.Has("x") {
 				return nil
 			}
@@ -163,33 +164,33 @@ func testHooks() map[string]any {
 		},
 
 		// Schema transforms
-		"section": func(node *Node, config *Config) (any, error) {
-			attributes, err := node.TransformAttributes(config)
+		"section": func(ctx context.Context, node *Node, config *Config) (any, error) {
+			attributes, err := node.TransformAttributes(ctx, config)
 			if err != nil {
 				return nil, err
 			}
 			attributes.Set("data-count", float64(len(node.Children)))
-			children, err := node.TransformChildren(config)
+			children, err := node.TransformChildren(ctx, config)
 			if err != nil {
 				return nil, err
 			}
 			return NewTag("section", attributes, children), nil
 		},
-		"spread": func(node *Node, config *Config) (any, error) {
-			children, err := node.TransformChildren(config)
+		"spread": func(ctx context.Context, node *Node, config *Config) (any, error) {
+			children, err := node.TransformChildren(ctx, config)
 			if err != nil {
 				return nil, err
 			}
 			out := append([]any{NewTag("hr", nil, nil)}, children...)
 			return append(out, "tail"), nil
 		},
-		"nothing":         func(*Node, *Config) (any, error) { return nil, nil },
-		"undefinedResult": func(*Node, *Config) (any, error) { return Undefined, nil },
-		"primary": func(node *Node, _ *Config) (any, error) {
+		"nothing":         func(context.Context, *Node, *Config) (any, error) { return nil, nil },
+		"undefinedResult": func(context.Context, *Node, *Config) (any, error) { return Undefined, nil },
+		"primary": func(_ context.Context, node *Node, _ *Config) (any, error) {
 			return attributeOrUndefined(node, "primary"), nil
 		},
-		"attributesOnly": func(node *Node, config *Config) (any, error) {
-			attributes, err := node.TransformAttributes(config)
+		"attributesOnly": func(ctx context.Context, node *Node, config *Config) (any, error) {
+			attributes, err := node.TransformAttributes(ctx, config)
 			if err != nil {
 				return nil, err
 			}

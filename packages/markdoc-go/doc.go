@@ -7,7 +7,8 @@
 // in a Config, and Transform turns it into a tree of *Tag values and
 // scalars, which the packages under renderers render, such as
 // markdoc.dev/markdoc/renderers/html. Format prints an AST as Markdoc
-// source.
+// source. Validate and Transform pass their context.Context to every hook
+// in the Config.
 //
 // JS values map to Go as follows: objects are *OrderedMap, which keeps JS
 // key order; numbers are float64; arrays are []any; null is nil; and

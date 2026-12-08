@@ -1,6 +1,7 @@
 package markdoc_test
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -24,10 +25,15 @@ func Example() {
 		},
 	}
 
-	for _, e := range markdoc.Validate(doc, config) {
+	ctx := context.Background()
+	errs, err := markdoc.Validate(ctx, doc, config)
+	if err != nil {
+		panic(err)
+	}
+	for _, e := range errs {
 		fmt.Println(e.Error.Message)
 	}
-	tree, err := markdoc.Transform(doc, config)
+	tree, err := markdoc.Transform(ctx, doc, config)
 	if err != nil {
 		panic(err)
 	}
@@ -49,7 +55,11 @@ func ExampleValidate() {
 			},
 		},
 	}
-	for _, e := range markdoc.Validate(doc, config) {
+	errs, err := markdoc.Validate(context.Background(), doc, config)
+	if err != nil {
+		panic(err)
+	}
+	for _, e := range errs {
 		fmt.Println(e.Lines, e.Error.Level, e.Error.Message)
 	}
 	// Output:
@@ -62,8 +72,8 @@ func ExampleSchema_transform() {
 	config := &markdoc.Config{
 		Tags: map[string]*markdoc.Schema{
 			"shout": {
-				Transform: func(node *markdoc.Node, config *markdoc.Config) (any, error) {
-					children, err := node.TransformChildren(config)
+				Transform: func(ctx context.Context, node *markdoc.Node, config *markdoc.Config) (any, error) {
+					children, err := node.TransformChildren(ctx, config)
 					if err != nil {
 						return nil, err
 					}
@@ -77,7 +87,7 @@ func ExampleSchema_transform() {
 			},
 		},
 	}
-	tree, _ := markdoc.Transform(markdoc.Parse("Say {% shout %}hello{% /shout %}."), config)
+	tree, _ := markdoc.Transform(context.Background(), markdoc.Parse("Say {% shout %}hello{% /shout %}."), config)
 	if err := (html.Renderer{}).Render(os.Stdout, tree); err != nil {
 		panic(err)
 	}
@@ -89,14 +99,14 @@ func ExampleConfigFunction() {
 	config := &markdoc.Config{
 		Functions: map[string]*markdoc.ConfigFunction{
 			"uppercase": {
-				Transform: func(parameters *markdoc.OrderedMap, _ *markdoc.Config) (any, error) {
+				Transform: func(_ context.Context, parameters *markdoc.OrderedMap, _ *markdoc.Config) (any, error) {
 					s, _ := parameters.Get("0").(string)
 					return strings.ToUpper(s), nil
 				},
 			},
 		},
 	}
-	tree, _ := markdoc.Transform(markdoc.Parse(`{% uppercase("hi") %} and {% if equals(1, 1) %}equal{% /if %}`), config)
+	tree, _ := markdoc.Transform(context.Background(), markdoc.Parse(`{% uppercase("hi") %} and {% if equals(1, 1) %}equal{% /if %}`), config)
 	if err := (html.Renderer{}).Render(os.Stdout, tree); err != nil {
 		panic(err)
 	}

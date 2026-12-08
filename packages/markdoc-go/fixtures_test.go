@@ -1,6 +1,7 @@
 package markdoc
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"testing"
@@ -61,10 +62,14 @@ func testFixture(t *testing.T, f fixtures.Fixture) {
 	if err != nil {
 		t.Fatalf("config: %v", err)
 	}
-	tree, err := Transform(Parse(f.Input, opts...), config)
+	tree, err := Transform(context.Background(), Parse(f.Input, opts...), config)
 	b, _ = marshalJS(tree)
 	check(t, "transform", f.Transform, string(b), err)
-	b, err = marshalJS(Validate(Parse(f.Input, opts...), config))
+	errs, err := Validate(context.Background(), Parse(f.Input, opts...), config)
+	if err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	b, err = marshalJS(errs)
 	check(t, "validate", f.Validate, string(b), err)
 
 	var formatOptions *FormatOptions
