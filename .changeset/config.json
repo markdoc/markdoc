@@ -10,7 +10,7 @@
   "commit": false,
   "changelog": "@changesets/cli/changelog",
   "privatePackages": {
-    "version": false,
+    "version": true,
     "tag": false
   }
 }

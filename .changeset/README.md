@@ -10,7 +10,8 @@ generated `.changeset/*.md` file with your change.
 
 Documentation, tests, and internal tooling changes can omit a changeset.
 
-`@markdoc/markdoc` and `@markdoc/next.js` are versioned independently. Select
+`@markdoc/markdoc`, `@markdoc/next.js` and `@markdoc/markdoc-go` are versioned
+independently. Select
 both when a change requires releases of both packages. The integration tests
 use the local Markdoc workspace; the published integration retains its existing
 peer dependency ranges.
@@ -42,6 +43,14 @@ repository `markdoc/markdoc`, workflow `release.yml`, and environment `release`.
 Before the first release of `@markdoc/next.js` from this repository, update its
 trusted publisher from `markdoc/next.js` to `markdoc/markdoc` in the package's npm
 settings. Changesets publishes only versions missing from npm.
+
+`@markdoc/markdoc-go` is private: it isn't published to npm, but its
+`package.json` version is the version of the Go module `markdoc.dev/markdoc`.
+After a Version Packages merge bumps it, the `tag-go` job in the `Release`
+workflow tags the merge commit `packages/markdoc-go/vX.Y.Z`, which is how Go
+finds module versions, without needing the `publish` approval. Version 2.0 and
+later need the module path in `go.mod` to end in `/v2` and so on; the job fails
+rather than tag a version Go can't use.
 
 The documentation site in `apps/docs` is private and is deployed separately.
 Docs-only changes do not need a changeset. The npm release workflow builds only
