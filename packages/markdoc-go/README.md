@@ -3,7 +3,8 @@
 A Go implementation of [Markdoc](https://markdoc.dev). It parses, validates,
 transforms and formats documents with the same results as
 [`@markdoc/markdoc`](../markdoc), byte for byte, and supports multiple
-[renderers](#renderers).
+[renderers](#renderers). [Differences from JS](#differences-from-js) lists
+what it doesn't support.
 
 ```shell
 go get markdoc.dev/markdoc
@@ -106,6 +107,24 @@ Markdown handlers return Markdown nodes, such as `paragraph`, `list` and
 `text`, and the output is CommonMark with GFM tables. Text is escaped so it
 keeps its meaning, and content Markdown can't express, such as a Markdoc tag,
 is an error.
+
+## Differences from JS
+
+The results match `@markdoc/markdoc` for everything this package supports.
+It doesn't support:
+
+- **Tokenizer options.** Documents are parsed with markdown-it's default
+  options, as `Markdoc.parse` uses them. The `typographer`, `linkify`,
+  `breaks`, `html`, `allowIndentation` and `allowComments` options and link
+  validation options aren't available, and Parse takes source, not tokens.
+- **Promises.** Hooks are synchronous. They take a `context.Context` for
+  cancellation and deadlines instead.
+- **React.** There are HTML and Markdown renderers, but no React renderers,
+  and a schema's `Render` is a tag name, not a component.
+- **JS regular expressions.** `MatchRegexp` takes a Go `*regexp.Regexp`, so
+  patterns that need lookaround or backreferences have no equivalent.
+- **Lists of nodes.** Resolve, Transform and Validate take one node, and each
+  partial is one document.
 
 ## Development
 

@@ -1,6 +1,7 @@
 // Package markdoc is a Go implementation of Markdoc, a Markdown-based
 // authoring format. Its results match the JavaScript implementation,
-// @markdoc/markdoc, byte for byte.
+// @markdoc/markdoc, byte for byte, for documents parsed with markdown-it's
+// default options; the README lists what it doesn't support.
 //
 // Parse returns a document Node. Syntax errors do not stop parsing; they are
 // recorded on the nodes involved. Validate checks an AST against the schemas
