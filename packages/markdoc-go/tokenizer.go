@@ -158,6 +158,8 @@ type lineRecorder struct {
 	// truncated holds the containers whose blocks reached maxNesting, which
 	// markdown-it ends at the line it would have tokenized them to.
 	truncated map[gast.Node]bool
+	// imageLabels holds each image's label.
+	imageLabels map[*gast.Image]string
 	// dropped holds the containers, nil being the document, whose remaining
 	// lines markdown-it drops because a list item in them reached
 	// maxNesting: it tokenizes items up to their container's end.
@@ -669,7 +671,7 @@ func (ic *inlineConverter) node(n gast.Node) {
 		if len(n.Title) > 0 {
 			attrs = append(attrs, [2]any{"title", unescapeAll(string(n.Title))})
 		}
-		ic.push(&mdToken{Type: "image", Tag: "img", Attrs: attrs, Content: imageLabel(n, src), Children: []*mdToken{}})
+		ic.push(&mdToken{Type: "image", Tag: "img", Attrs: attrs, Content: ic.c.imageLabel(n), Children: []*mdToken{}})
 	case *annotationInline:
 		ic.push(n.token)
 	default:
@@ -678,46 +680,9 @@ func (ic *inlineConverter) node(n gast.Node) {
 }
 
 // imageLabel returns the raw source of an image's label, as markdown-it
-// stores it in `content`.
-func imageLabel(n *gast.Image, src []byte) string {
-	start, stop := -1, -1
-	var walk func(gast.Node)
-	walk = func(k gast.Node) {
-		for ch := k.FirstChild(); ch != nil; ch = ch.NextSibling() {
-			if t, ok := ch.(*gast.Text); ok {
-				if start < 0 || t.Segment.Start < start {
-					start = t.Segment.Start
-				}
-				if t.Segment.Stop > stop {
-					stop = t.Segment.Stop
-				}
-			}
-			walk(ch)
-		}
-	}
-	walk(n)
-	if start < 0 {
-		return ""
-	}
-	for start > 0 && src[start-1] != '[' {
-		start--
-	}
-	// Find the label's closing bracket, as markdown-it's parseLinkLabel does.
-	level := 1
-	for stop = start; stop < len(src); stop++ {
-		switch src[stop] {
-		case '\\':
-			stop++
-		case '[':
-			level++
-		case ']':
-			level--
-		}
-		if level == 0 {
-			break
-		}
-	}
-	return string(src[start:stop])
+// stores it in `content`, which linkParser records.
+func (c *converter) imageLabel(n *gast.Image) string {
+	return c.rec.imageLabels[n]
 }
 
 func markerOf(n gast.Node) string {

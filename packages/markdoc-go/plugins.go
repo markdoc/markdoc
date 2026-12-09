@@ -5,6 +5,7 @@ package markdoc
 
 import (
 	"bytes"
+	"reflect"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -784,6 +785,74 @@ func indentWidth(ws string) int {
 type linkParser struct{ parser.InlineParser }
 
 func (p *linkParser) Parse(parent gast.Node, block text.Reader, pc parser.Context) gast.Node {
+	line, seg := block.PeekLine()
+	if len(line) == 0 || line[0] != ']' {
+		return p.parse(parent, block, pc)
+	}
+	// markdown-it keeps an image's label source as its content, from the
+	// label's `[` to this `]`.
+	start, ok := openLabelStart(parent)
+	n := p.parse(parent, block, pc)
+	if img, isImage := n.(*gast.Image); isImage && ok {
+		rec := pc.Get(recorderKey).(*lineRecorder)
+		if rec.imageLabels == nil {
+			rec.imageLabels = map[*gast.Image]string{}
+		}
+		rec.imageLabels[img] = blockText(parent, block.Source(), start, seg.Start)
+	}
+	return n
+}
+
+// indentPastContainers returns the whitespace before pos on its line past
+// its containers' prefixes, with the columns left of a tab a container took
+// part of as spaces, as markdown-it's getLines does. A lazy line has none.
+func indentPastContainers(src []byte, pos int, block gast.Node) string {
+	b := bytes.LastIndexByte(src[:pos], '\n') + 1
+	rest, _, ok := stripContainersAt(string(src[b:pos]), block)
+	if !ok || strings.Trim(rest, " \t") != "" {
+		return ""
+	}
+	return rest
+}
+
+// blockText returns the source from start to stop of the block's lines,
+// without the container prefixes between them, as markdown-it's inline
+// content has it.
+func blockText(block gast.Node, src []byte, start, stop int) string {
+	var b strings.Builder
+	lines := block.Lines()
+	for i := 0; i < lines.Len(); i++ {
+		seg := lines.At(i)
+		if a, z := max(seg.Start, start), min(seg.Stop, stop); a < z {
+			if a == seg.Start && i > 0 {
+				// markdown-it keeps the indentation past the containers'.
+				b.WriteString(indentPastContainers(src, seg.Start, block))
+			}
+			b.Write(src[a:z])
+		}
+	}
+	return b.String()
+}
+
+// openLabelStart returns where the label a `]` closes starts, after its
+// `[`: the last link label goldmark left open among parent's inlines,
+// whose type goldmark doesn't export.
+func openLabelStart(parent gast.Node) (int, bool) {
+	for n := parent.LastChild(); n != nil; n = n.PreviousSibling() {
+		if n.Kind().String() != "LinkLabelState" {
+			continue
+		}
+		v := reflect.ValueOf(n)
+		if v.Kind() != reflect.Pointer {
+			return 0, false
+		}
+		seg, ok := v.Elem().FieldByName("Segment").Interface().(text.Segment)
+		return seg.Stop, ok
+	}
+	return 0, false
+}
+
+func (p *linkParser) parse(parent gast.Node, block text.Reader, pc parser.Context) gast.Node {
 	if line, _ := block.PeekLine(); len(line) > 1 && line[0] == ']' && line[1] == '(' {
 		rest := line[2:]
 		if isBlankBytes(rest) {
