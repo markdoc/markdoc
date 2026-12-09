@@ -7,6 +7,7 @@ package markdoc
 import (
 	"bytes"
 	"strings"
+	"unicode/utf8"
 
 	gast "github.com/yuin/goldmark/ast"
 	east "github.com/yuin/goldmark/extension/ast"
@@ -147,13 +148,7 @@ func newCell(seg *text.Segment, align east.Alignment) *east.TableCell {
 // edge cells and padding or truncating to the column count. Escaped pipes
 // keep their backslash, which the inline escape rule then removes.
 func tableCells(line string, base, count int) []*text.Segment {
-	start, end := 0, len(line)
-	for start < end && js.IsWhitespace(rune(line[start])) {
-		start++
-	}
-	for end > start && js.IsWhitespace(rune(line[end-1])) {
-		end--
-	}
+	start, end := trimSpan(line, 0, len(line))
 	type span struct{ a, b int }
 	var spans []span
 	last, escaped := start, false
@@ -173,19 +168,34 @@ func tableCells(line string, base, count int) []*text.Segment {
 	}
 	cells := make([]*text.Segment, count)
 	for i := 0; i < count && i < len(spans); i++ {
-		a, b := spans[i].a, spans[i].b
-		for a < b && js.IsWhitespace(rune(line[a])) {
-			a++
-		}
-		for b > a && js.IsWhitespace(rune(line[b-1])) {
-			b--
-		}
+		a, b := trimSpan(line, spans[i].a, spans[i].b)
 		if a < b {
 			s := text.NewSegment(base+a, base+b)
 			cells[i] = &s
 		}
 	}
 	return cells
+}
+
+// trimSpan narrows line[a:b] past leading and trailing whitespace as JS's
+// String.prototype.trim does, decoding whole characters: a byte such as
+// 0xA0 can be part of one, as in à.
+func trimSpan(line string, a, b int) (int, int) {
+	for a < b {
+		r, n := utf8.DecodeRuneInString(line[a:b])
+		if !js.IsWhitespace(r) {
+			break
+		}
+		a += n
+	}
+	for b > a {
+		r, n := utf8.DecodeLastRuneInString(line[a:b])
+		if !js.IsWhitespace(r) {
+			break
+		}
+		b -= n
+	}
+	return a, b
 }
 
 // markdownItTable applies markdown-it's checks to a header and delimiter
