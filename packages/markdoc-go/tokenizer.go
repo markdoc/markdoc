@@ -618,8 +618,17 @@ func (ic *inlineConverter) node(n gast.Node) {
 		}
 		markup := strings.Repeat(marker, n.Level)
 		ic.push(&mdToken{Type: typ + "_open", Tag: tag, Nesting: 1, Markup: markup})
-		ic.children(n)
+		last := n.LastChild()
+		if marker != "~" || last == nil || !isLoneMarker(last) {
+			ic.children(n)
+			ic.push(&mdToken{Type: typ + "_close", Tag: tag, Nesting: -1, Markup: markup})
+			break
+		}
+		for k := n.FirstChild(); k != last; k = k.NextSibling() {
+			ic.node(k)
+		}
 		ic.push(&mdToken{Type: typ + "_close", Tag: tag, Nesting: -1, Markup: markup})
+		ic.node(last)
 	case *gast.Link:
 		href := normalizeLink(unescapeAll(string(n.Destination)))
 		if !validateLink(href) {
@@ -718,6 +727,15 @@ func markerOf(n gast.Node) string {
 	return "*"
 }
 
+// loneMarker marks the `~` that starts an odd run, which markdown-it's
+// strikethrough rule moves after the `s_close` tokens it precedes.
+const loneMarker = "loneMarker"
+
+func isLoneMarker(n gast.Node) bool {
+	_, ok := n.AttributeString(loneMarker)
+	return ok
+}
+
 // delimiterParser parses emphasis or strikethrough for a single character so
 // the resulting node can record its marker, which goldmark does not keep.
 type delimiterParser struct {
@@ -781,6 +799,10 @@ type scopedDelimiter struct {
 	p      *delimiterParser
 	scopes *delimiterScopes
 	scope  int
+	// header is where markdown-it's balance_pairs starts looking for an
+	// opener for the run's delimiters, the `~~` pairs of a `~` run: before
+	// the run, or after the last of them to close another.
+	header int
 }
 
 func (d *scopedDelimiter) IsDelimiter(b byte) bool { return b == d.p.char }
@@ -788,8 +810,12 @@ func (d *scopedDelimiter) IsDelimiter(b byte) bool { return b == d.p.char }
 func (d *scopedDelimiter) CanOpenCloser(opener, closer *parser.Delimiter) bool {
 	o, ok1 := opener.Processor.(*scopedDelimiter)
 	c, ok2 := closer.Processor.(*scopedDelimiter)
-	return ok1 && ok2 && o.p.char == c.p.char && o.scopes == c.scopes &&
-		o.scope == c.scope && o.scopes.alive(o.scope)
+	if !ok1 || !ok2 || o.p.char != c.p.char || o.scopes != c.scopes ||
+		o.scope != c.scope || !o.scopes.alive(o.scope) || (o == c && opener.Segment.Start >= c.header) {
+		return false
+	}
+	c.header = closer.Segment.Stop
+	return true
 }
 
 func (d *scopedDelimiter) OnMatch(consumes int) gast.Node {
@@ -803,6 +829,7 @@ func (p *delimiterParser) Parse(parent gast.Node, block text.Reader, pc parser.C
 	proc := &scopedDelimiter{p: p, scopes: scopes, scope: scopes.current}
 	before := block.PrecendingCharacter()
 	line, segment := block.PeekLine()
+	proc.header = segment.Start
 	node := parser.ScanDelimiter(line, before, 1, proc)
 	if node == nil {
 		return nil
@@ -822,7 +849,9 @@ func (p *delimiterParser) Parse(parent gast.Node, block text.Reader, pc parser.C
 	}
 	pos := segment.Start
 	if n%2 == 1 {
-		parent.AppendChild(parent, gast.NewTextSegment(text.NewSegment(pos, pos+1)))
+		lone := gast.NewTextSegment(text.NewSegment(pos, pos+1))
+		lone.SetAttributeString(loneMarker, true)
+		parent.AppendChild(parent, lone)
 		pos++
 		n--
 	}
