@@ -6,6 +6,7 @@ package markdoc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"markdoc.dev/markdoc/internal/js"
@@ -323,14 +324,23 @@ func (f *Function) Resolve(ctx context.Context, config *Config) (any, error) {
 // replaced by its value. ctx is passed to VariableFunc and to function
 // Transform hooks.
 func Resolve(ctx context.Context, node *Node, config *Config) (*Node, error) {
+	if node == nil {
+		return nil, errNilNode
+	}
 	return node.Resolve(ctx, config)
 }
+
+// errNilNode is the error for a nil node, where JS throws a TypeError.
+var errNilNode = errors.New("markdoc: nil node")
 
 // Transform resolves the AST and transforms it into a renderable tree,
 // using the built-in nodes, tags and functions along with the config's.
 // ctx is passed to every hook, and Transform stops with ctx.Err() once ctx
 // is done.
 func Transform(ctx context.Context, node *Node, config *Config) (any, error) {
+	if node == nil {
+		return nil, errNilNode
+	}
 	config = mergeConfig(config)
 	resolved, err := node.Resolve(ctx, config)
 	if err != nil {
@@ -345,6 +355,9 @@ func Transform(ctx context.Context, node *Node, config *Config) (any, error) {
 // node is checked, in which case it is ctx.Err() and the errors found so far
 // are returned with it.
 func Validate(ctx context.Context, node *Node, config *Config) ([]ValidateError, error) {
+	if node == nil {
+		return nil, errNilNode
+	}
 	return validateTree(ctx, node, mergeConfig(config))
 }
 

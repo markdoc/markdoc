@@ -93,3 +93,16 @@ func TestFuncVariables(t *testing.T) {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+func TestNilNode(t *testing.T) {
+	ctx := context.Background()
+	if _, err := Transform(ctx, nil, nil); err == nil {
+		t.Error("Transform: no error")
+	}
+	if _, err := Validate(ctx, nil, nil); err == nil {
+		t.Error("Validate: no error")
+	}
+	if _, err := Resolve(ctx, nil, nil); err == nil {
+		t.Error("Resolve: no error")
+	}
+}
