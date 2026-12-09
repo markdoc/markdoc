@@ -274,7 +274,7 @@ func marshalJS(v any) ([]byte, error) {
 // maxEncodeDepth is how deeply encodeJS nests. JSON.stringify throws a
 // TypeError on a circular structure, which in Go, where a value can point
 // to itself, would otherwise overflow the stack.
-const maxEncodeDepth = 1000
+const maxEncodeDepth = 10000
 
 var errEncodeDepth = errors.New("markdoc: converting a circular or too deeply nested structure to JSON")
 

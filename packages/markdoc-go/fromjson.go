@@ -44,9 +44,15 @@ func decodeJS(data []byte) (any, error) {
 }
 
 type jsonDecoder struct {
-	src []byte
-	pos int
+	src   []byte
+	pos   int
+	depth int
 }
+
+// maxJSONDepth is how deeply FromJSON's input can nest, as in
+// encoding/json: JSON.parse has no limit, but recursing as deep as the
+// input in Go could overflow the stack, a fatal error.
+const maxJSONDepth = 10000
 
 func (d *jsonDecoder) errorf(format string, args ...any) error {
 	return fmt.Errorf("markdoc: invalid JSON at offset %d: %s", d.pos, fmt.Sprintf(format, args...))
@@ -68,6 +74,11 @@ func (d *jsonDecoder) expect(c byte) error {
 }
 
 func (d *jsonDecoder) value() (any, error) {
+	if d.depth >= maxJSONDepth {
+		return nil, d.errorf("exceeded max depth of %d", maxJSONDepth)
+	}
+	d.depth++
+	defer func() { d.depth-- }()
 	d.space()
 	if d.pos >= len(d.src) {
 		return nil, d.errorf("unexpected end of input")

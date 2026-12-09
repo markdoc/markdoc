@@ -158,8 +158,9 @@ It doesn't support:
 - **Lists of nodes.** Resolve, Transform and Validate take one node, and each
   partial is one document.
 - **Call stack limits.** Where JS would overflow its call stack and throw a
-  `RangeError`, which in Go is a fatal error, Transform returns an error
-  instead: partials can include partials 128 deep.
+  `RangeError`, which in Go is a fatal error, markdoc-go reports an error
+  instead: partials can include partials 128 deep, a tag's values can nest
+  1000 deep, and FromJSON's input 10000 deep.
 
 ## Development
 

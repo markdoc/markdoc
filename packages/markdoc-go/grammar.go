@@ -47,7 +47,17 @@ type grammar struct {
 	expected []expectation
 	// buf holds the first expectations, which usually suffice.
 	buf [8]expectation
+	// depth is how many values are being parsed inside one another, and
+	// tooDeep where it passed maxValueDepth, or -1.
+	depth   int
+	tooDeep int
 }
+
+// maxValueDepth is how deeply values can nest in a tag. Where pegjs's
+// recursion would overflow JS's call stack, and Markdoc.parse throw a
+// RangeError, a value nested deeper is a syntax error, so that formatting
+// and transforming it can't overflow Go's.
+const maxValueDepth = 1000
 
 // An expectation is what pegjs reports a rule expected at the furthest
 // failure: a literal, which the message quotes, or a description. They are
@@ -65,9 +75,16 @@ func (e expectation) String() string {
 }
 
 func parseTagContent(content string) (*tagResult, error) {
-	g := &grammar{in: encodeUTF16(content)}
+	g := &grammar{in: encodeUTF16(content), tooDeep: -1}
 	g.expected = g.buf[:0]
 	result, ok := g.top()
+	if g.tooDeep >= 0 {
+		return nil, &syntaxError{
+			Message: "Values can't be nested more than " + strconv.Itoa(maxValueDepth) + " deep.",
+			Start:   g.tooDeep,
+			End:     g.tooDeep + 1,
+		}
+	}
 	if ok && g.pos == len(g.in) {
 		return result, nil
 	}
@@ -560,6 +577,15 @@ func (g *grammar) variableTail() (any, bool) {
 }
 
 func (g *grammar) value() (any, bool) {
+	if g.tooDeep >= 0 {
+		return nil, false
+	}
+	if g.depth > maxValueDepth {
+		g.tooDeep = g.pos
+		return nil, false
+	}
+	g.depth++
+	defer func() { g.depth-- }()
 	for _, alt := range []func() (any, bool){
 		g.valueNull, g.valueBoolean, g.valueString, g.valueNumber,
 		g.valueArray, g.valueHash, g.function, g.variable,
