@@ -124,6 +124,20 @@ Markdown handlers return Markdown nodes, such as `paragraph`, `list` and
 keeps its meaning, and content Markdown can't express, such as a Markdoc tag,
 is an error.
 
+`OnError` renders the rest of the document when a handler fails. It is called
+with the error and the tag whose handler returned an error or nodes Markdown
+can't express, and returns the nodes to render in the tag's place, or none to
+leave it out:
+
+```go
+r.OnError = func(err error, tag *markdoc.Tag, rc md.RenderContext) ([]*markdoc.Node, error) {
+	log.Printf("rendering %s: %v", tag.Name, err)
+	return rc.RenderChildren(tag.Children)
+}
+```
+
+An error `OnError` returns stops rendering.
+
 ## Differences from JS
 
 The results match `@markdoc/markdoc` for everything this package supports.

@@ -9,6 +9,7 @@ package md
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -29,6 +30,15 @@ type Handler func(tag *markdoc.Tag, rc RenderContext) ([]*markdoc.Node, error)
 type RenderContext struct {
 	ctx      context.Context
 	handlers map[string]Handler
+	*render
+}
+
+// render is the state of one Render that handlers share.
+type render struct {
+	onError func(err error, tag *markdoc.Tag, rc RenderContext) ([]*markdoc.Node, error)
+	// validated holds the handler output already checked, so that nodes
+	// nested in later output are checked once.
+	validated map[*markdoc.Node]bool
 }
 
 // Context returns the context.Context passed to Render, which carries any
@@ -57,6 +67,13 @@ type Renderer struct {
 	// Handlers convert tags by rendered name, taking precedence over the
 	// built-in conversions.
 	Handlers map[string]Handler
+	// OnError is called when a handler returns an error or nodes Markdown
+	// can't express, with the tag it was converting. It returns the nodes to
+	// render in the tag's place, or none to leave the tag out. An error it
+	// returns, or nodes Markdown can't express, stop rendering without being
+	// passed to OnError for the tags around it. Errors are not passed to it
+	// once the context.Context passed to Render is done.
+	OnError func(err error, tag *markdoc.Tag, rc RenderContext) ([]*markdoc.Node, error)
 }
 
 // Render writes tree as Markdown. ctx is passed to the handlers, and Render
@@ -66,7 +83,10 @@ func (r Renderer) Render(ctx context.Context, w io.Writer, tree any) (err error)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	nodes, err := convert(tree, RenderContext{ctx, r.Handlers})
+	nodes, err := convert(tree, RenderContext{ctx, r.Handlers, &render{onError: r.OnError}})
+	if e, ok := err.(escalated); ok {
+		err = e.err
+	}
 	if err != nil {
 		return err
 	}
@@ -262,13 +282,65 @@ func convertTag(tag *markdoc.Tag, rc RenderContext) ([]*markdoc.Node, error) {
 		return rc.RenderChildren(tag.Children)
 	}
 	nodes, err := handler(tag, rc)
-	if err != nil {
+	if err == nil {
+		err = rc.validate(tag, nodes)
+	}
+	if err == nil {
+		return nodes, nil
+	}
+	if rc.onError == nil || rc.ctx.Err() != nil || errors.As(err, new(escalated)) {
 		return nil, err
 	}
-	if slices.Contains(nodes, nil) {
-		return nil, fmt.Errorf("Markdown handler for %q must return Markdoc AST nodes", tag.Name)
+	nodes, err = rc.onError(err, tag, rc)
+	if err == nil {
+		err = rc.validate(tag, nodes)
+	}
+	if err != nil {
+		return nil, escalated{err}
 	}
 	return nodes, nil
+}
+
+// escalated is an error from OnError, which the OnError calls for the tags
+// around it pass on.
+type escalated struct{ err error }
+
+func (e escalated) Error() string { return e.err.Error() }
+func (e escalated) Unwrap() error { return e.err }
+
+// validate checks nodes returned for tag, as normalization would, so that an
+// error is reported with the tag whose handler returned the nodes.
+func (rc RenderContext) validate(tag *markdoc.Tag, nodes []*markdoc.Node) (err error) {
+	if slices.Contains(nodes, nil) {
+		return fmt.Errorf("Markdown handler for %q must return Markdoc AST nodes", tag.Name)
+	}
+	defer func() {
+		if p := recover(); p != nil {
+			e, ok := p.(renderError)
+			if !ok {
+				panic(p)
+			}
+			err = e.error
+		}
+	}()
+	if rc.validated == nil {
+		rc.validated = map[*markdoc.Node]bool{}
+	}
+	var visit func(n *markdoc.Node)
+	visit = func(n *markdoc.Node) {
+		if rc.validated[n] {
+			return
+		}
+		check(n)
+		for _, c := range n.Children {
+			visit(c)
+		}
+		rc.validated[n] = true
+	}
+	for _, n := range nodes {
+		visit(n)
+	}
+	return nil
 }
 
 // Normalization builds a fresh tree in the shape the formatter expects (for

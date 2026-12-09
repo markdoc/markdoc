@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html"
 	"strings"
 	"testing"
@@ -457,4 +458,159 @@ func TestRenderContext(t *testing.T) {
 	if b.Len() > 0 {
 		t.Errorf("Render with a cancelled context wrote %q", b.String())
 	}
+}
+
+// TestOnError ports the onError tests of packages/markdoc/src/renderers/md.test.ts.
+func TestOnError(t *testing.T) {
+	errFailed := errors.New("failed")
+	fail := func(*markdoc.Tag, md.RenderContext) ([]*markdoc.Node, error) { return nil, errFailed }
+	text := func(s string) *markdoc.Node { return newNode("text", nil, "content", s) }
+	wrapIn := func(typ string) md.Handler {
+		return func(tag *markdoc.Tag, rc md.RenderContext) ([]*markdoc.Node, error) {
+			children, err := rc.RenderChildren(tag.Children)
+			return []*markdoc.Node{newNode(typ, children)}, err
+		}
+	}
+
+	t.Run("renders the rest of the tree when a tag fails", func(t *testing.T) {
+		var failed []string
+		r := &md.Renderer{
+			Handlers: map[string]md.Handler{"Broken": fail},
+			OnError: func(err error, tag *markdoc.Tag, _ md.RenderContext) ([]*markdoc.Node, error) {
+				failed = append(failed, err.Error()+" "+tag.Name)
+				return nil, nil
+			},
+		}
+		content := []any{tag("p", nil, "before"), tag("Broken", nil, "x"), tag("p", nil, "after")}
+		expect(t, "output", render(t, content, r), "before\n\nafter\n")
+		expect(t, "errors", strings.Join(failed, ","), "failed Broken")
+	})
+
+	t.Run("renders returned fallback nodes in place of the tag", func(t *testing.T) {
+		content := tag("Broken", nil, "child ", tag("em", nil, "text"))
+		children := &md.Renderer{
+			Handlers: map[string]md.Handler{"Broken": fail},
+			OnError: func(_ error, tag *markdoc.Tag, rc md.RenderContext) ([]*markdoc.Node, error) {
+				return rc.RenderChildren(tag.Children)
+			},
+		}
+		expect(t, "children", render(t, content, children), "child *text*\n")
+		replaced := &md.Renderer{
+			Handlers: map[string]md.Handler{"Broken": fail},
+			OnError: func(error, *markdoc.Tag, md.RenderContext) ([]*markdoc.Node, error) {
+				return []*markdoc.Node{text("[unavailable]")}, nil
+			},
+		}
+		expect(t, "replacement", render(t, content, replaced), "\\[unavailable\\]\n")
+	})
+
+	t.Run("handles errors at the nearest failing tag", func(t *testing.T) {
+		var failed []string
+		r := &md.Renderer{
+			Handlers: map[string]md.Handler{"Outer": wrapIn("blockquote"), "Inner": wrapIn("em"), "Broken": fail},
+			OnError: func(_ error, tag *markdoc.Tag, _ md.RenderContext) ([]*markdoc.Node, error) {
+				failed = append(failed, tag.Name)
+				return nil, nil
+			},
+		}
+		content := tag("Outer", nil, tag("Broken", nil), tag("Inner", nil, "ok"))
+		expect(t, "output", render(t, content, r), "> *ok*\n")
+		expect(t, "failed", strings.Join(failed, ","), "Broken")
+	})
+
+	t.Run("handles invalid handler output with the tag that returned it", func(t *testing.T) {
+		var failed []string
+		r := &md.Renderer{
+			Handlers: map[string]md.Handler{
+				"Outer": func(tag *markdoc.Tag, rc md.RenderContext) ([]*markdoc.Node, error) {
+					children, err := rc.RenderChildren(tag.Children)
+					return []*markdoc.Node{newNode("paragraph", append([]*markdoc.Node{text("a")}, children...))}, err
+				},
+				"Bad": func(*markdoc.Tag, md.RenderContext) ([]*markdoc.Node, error) {
+					return []*markdoc.Node{newNode("paragraph", []*markdoc.Node{markdoc.NewNode("tag", nil, nil, "callout")})}, nil
+				},
+			},
+			OnError: func(err error, tag *markdoc.Tag, _ md.RenderContext) ([]*markdoc.Node, error) {
+				failed = append(failed, tag.Name+": "+err.Error())
+				return nil, nil
+			},
+		}
+		expect(t, "output", render(t, tag("Outer", nil, tag("Bad", nil)), r), "a\n")
+		if len(failed) != 1 || !strings.HasPrefix(failed[0], "Bad: ") || !strings.Contains(failed[0], `"callout"`) {
+			t.Errorf("failed = %q", failed)
+		}
+	})
+
+	t.Run("returns the error by default", func(t *testing.T) {
+		r := &md.Renderer{Handlers: map[string]md.Handler{"Broken": fail}}
+		if _, err := renderErr(tag("Broken", nil), r); err != errFailed {
+			t.Errorf("err = %v", err)
+		}
+	})
+
+	t.Run("aborts rendering when OnError fails", func(t *testing.T) {
+		rethrown := errors.New("rethrown")
+		calls := 0
+		r := &md.Renderer{
+			Handlers: map[string]md.Handler{
+				// Outer wraps the error from its children, as handlers may.
+				"Outer": func(tag *markdoc.Tag, rc md.RenderContext) ([]*markdoc.Node, error) {
+					children, err := rc.RenderChildren(tag.Children)
+					if err != nil {
+						return nil, fmt.Errorf("outer: %w", err)
+					}
+					return []*markdoc.Node{newNode("blockquote", children)}, nil
+				},
+				"Broken": fail,
+			},
+			OnError: func(error, *markdoc.Tag, md.RenderContext) ([]*markdoc.Node, error) {
+				calls++
+				return nil, rethrown
+			},
+		}
+		_, err := renderErr(tag("Outer", nil, tag("Broken", nil)), r)
+		if !errors.Is(err, rethrown) || err.Error() != "outer: rethrown" {
+			t.Errorf("err = %v", err)
+		}
+		if calls != 1 {
+			t.Errorf("OnError called %d times", calls)
+		}
+		r.Handlers["Outer"] = wrapIn("blockquote")
+		if _, err := renderErr(tag("Outer", nil, tag("Broken", nil)), r); err != rethrown {
+			t.Errorf("unwrapped: err = %v", err)
+		}
+	})
+
+	t.Run("aborts rendering when the fallback is invalid", func(t *testing.T) {
+		r := &md.Renderer{
+			Handlers: map[string]md.Handler{"Broken": fail},
+			OnError: func(error, *markdoc.Tag, md.RenderContext) ([]*markdoc.Node, error) {
+				return []*markdoc.Node{nil}, nil
+			},
+		}
+		_, err := renderErr(tag("Broken", nil), r)
+		if err == nil || !strings.Contains(err.Error(), "must return Markdoc AST nodes") {
+			t.Errorf("err = %v", err)
+		}
+	})
+
+	t.Run("does not handle errors once the context is done", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		calls := 0
+		r := md.Renderer{
+			Handlers: map[string]md.Handler{"Cancel": func(*markdoc.Tag, md.RenderContext) ([]*markdoc.Node, error) {
+				cancel()
+				return nil, errFailed
+			}},
+			OnError: func(error, *markdoc.Tag, md.RenderContext) ([]*markdoc.Node, error) {
+				calls++
+				return nil, nil
+			},
+		}
+		var b strings.Builder
+		err := r.Render(ctx, &b, []any{tag("Cancel", nil), tag("p", nil, "after")})
+		if err == nil || calls != 0 {
+			t.Errorf("err = %v after %d OnError calls", err, calls)
+		}
+	})
 }
