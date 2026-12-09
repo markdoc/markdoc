@@ -94,9 +94,9 @@ func objectEntries(v any) (keys []string, values []any) {
 		if v == nil {
 			return nil, nil
 		}
-		for _, k := range v.Keys() {
+		for k, x := range v.All() {
 			keys = append(keys, k)
-			values = append(values, v.values[k])
+			values = append(values, x)
 		}
 		return keys, values
 	case map[string]any:
@@ -205,8 +205,8 @@ func getProperty(obj any, key any) (value any, found bool) {
 	k := js.ToString(key)
 	switch o := obj.(type) {
 	case *OrderedMap:
-		if o != nil && o.Has(k) {
-			return o.values[k], true
+		if v, ok := o.Lookup(k); ok {
+			return v, true
 		}
 		return Undefined, false
 	case map[string]any:

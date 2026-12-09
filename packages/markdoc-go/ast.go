@@ -78,7 +78,7 @@ func (n *Node) Descendants() iter.Seq[*Node] {
 // added to a node before it is reached are.
 func (n *Node) descend(yield func(*Node) bool) bool {
 	kids := make([]*Node, 0, n.Slots.Len()+len(n.Children))
-	for _, k := range n.Slots.Keys() {
+	for k := range n.Slots.All() {
 		kids = append(kids, n.Slots.Get(k).(*Node))
 	}
 	kids = append(kids, n.Children...)
@@ -160,36 +160,86 @@ func intp(i int) *int { return &i }
 // OrderedMap is a JS object: string keys in insertion order, except that
 // integer-like keys come first in ascending order.
 type OrderedMap struct {
-	keys   []string
-	values map[string]any
+	// entries holds the keys and values in insertion order. Most maps hold
+	// a few keys, so they are found by scanning until index is needed.
+	entries []mapEntry
+	// index maps keys to entries once there are more than indexAfter.
+	index map[string]int
+	// ints counts the keys that are array indexes, which JS orders first.
+	// Without any, the entries are in JS property order.
+	ints int
 }
 
-// NewOrderedMap returns an empty OrderedMap.
-func NewOrderedMap() *OrderedMap { return &OrderedMap{values: map[string]any{}} }
+type mapEntry struct {
+	key   string
+	value any
+}
+
+const indexAfter = 8
+
+// NewOrderedMap returns an empty OrderedMap. The zero value is also empty
+// and ready to use.
+func NewOrderedMap() *OrderedMap { return &OrderedMap{} }
+
+func (m *OrderedMap) find(k string) int {
+	if m.index != nil {
+		if i, ok := m.index[k]; ok {
+			return i
+		}
+		return -1
+	}
+	for i := range m.entries {
+		if m.entries[i].key == k {
+			return i
+		}
+	}
+	return -1
+}
 
 // Set sets a key's value, adding the key if it is new.
 func (m *OrderedMap) Set(k string, v any) {
-	if _, ok := m.values[k]; !ok {
-		m.keys = append(m.keys, k)
+	if i := m.find(k); i >= 0 {
+		m.entries[i].value = v
+		return
 	}
-	m.values[k] = v
+	if m.entries == nil {
+		m.entries = make([]mapEntry, 0, 4)
+	}
+	m.entries = append(m.entries, mapEntry{k, v})
+	if isArrayIndex(k) {
+		m.ints++
+	}
+	switch {
+	case m.index != nil:
+		m.index[k] = len(m.entries) - 1
+	case len(m.entries) > indexAfter:
+		m.index = make(map[string]int, 2*len(m.entries))
+		for i, e := range m.entries {
+			m.index[e.key] = i
+		}
+	}
 }
 
 // Get returns a key's value, or nil if the key is not set.
 func (m *OrderedMap) Get(k string) any {
+	v, _ := m.Lookup(k)
+	return v
+}
+
+// Lookup returns a key's value and whether the key is set.
+func (m *OrderedMap) Lookup(k string) (any, bool) {
 	if m == nil {
-		return nil
+		return nil, false
 	}
-	return m.values[k]
+	if i := m.find(k); i >= 0 {
+		return m.entries[i].value, true
+	}
+	return nil, false
 }
 
 // Has reports whether a key is set.
 func (m *OrderedMap) Has(k string) bool {
-	if m == nil {
-		return false
-	}
-	_, ok := m.values[k]
-	return ok
+	return m != nil && m.find(k) >= 0
 }
 
 // Len returns the number of keys.
@@ -197,7 +247,7 @@ func (m *OrderedMap) Len() int {
 	if m == nil {
 		return 0
 	}
-	return len(m.keys)
+	return len(m.entries)
 }
 
 // Keys returns the keys in JS property order: integer-like keys ascending,
@@ -206,25 +256,72 @@ func (m *OrderedMap) Keys() []string {
 	if m == nil {
 		return nil
 	}
-	var ints, strs []string
-	for _, k := range m.keys {
-		if isArrayIndex(k) {
-			ints = append(ints, k)
+	keys := make([]string, 0, len(m.entries))
+	for k := range m.All() {
+		keys = append(keys, k)
+	}
+	return keys
+}
+
+// All returns an iterator over the keys and values in JS property order,
+// like Keys. Keys set while iterating are not visited.
+func (m *OrderedMap) All() iter.Seq2[string, any] {
+	return func(yield func(string, any) bool) {
+		if m == nil {
+			return
+		}
+		n := len(m.entries)
+		if m.ints == 0 {
+			for i := 0; i < n; i++ {
+				if !yield(m.entries[i].key, m.entries[i].value) {
+					return
+				}
+			}
+			return
+		}
+		for _, i := range m.propertyOrder() {
+			if !yield(m.entries[i].key, m.entries[i].value) {
+				return
+			}
+		}
+	}
+}
+
+// propertyOrder returns the entry indexes in JS property order, for a map
+// with integer-like keys.
+func (m *OrderedMap) propertyOrder() []int {
+	ints := make([]int, 0, m.ints)
+	out := make([]int, 0, len(m.entries))
+	for i, e := range m.entries {
+		if isArrayIndex(e.key) {
+			ints = append(ints, i)
 		} else {
-			strs = append(strs, k)
+			out = append(out, i)
 		}
 	}
 	sort.Slice(ints, func(i, j int) bool {
-		a, _ := strconv.ParseUint(ints[i], 10, 32)
-		b, _ := strconv.ParseUint(ints[j], 10, 32)
+		a, _ := strconv.ParseUint(m.entries[ints[i]].key, 10, 32)
+		b, _ := strconv.ParseUint(m.entries[ints[j]].key, 10, 32)
 		return a < b
 	})
-	return append(ints, strs...)
+	return append(ints, out...)
 }
 
+// isArrayIndex reports whether k is a JS array index: the canonical
+// decimal form of an integer below 2^32 - 1.
 func isArrayIndex(k string) bool {
-	n, err := strconv.ParseUint(k, 10, 32)
-	return err == nil && n < math.MaxUint32 && strconv.FormatUint(n, 10) == k
+	if k == "" || len(k) > 10 || (k[0] == '0' && len(k) > 1) {
+		return false
+	}
+	var n uint64
+	for i := 0; i < len(k); i++ {
+		c := k[i]
+		if c < '0' || c > '9' {
+			return false
+		}
+		n = n*10 + uint64(c-'0')
+	}
+	return n < math.MaxUint32
 }
 
 // JSON encoding matches JSON.stringify of the JS classes.

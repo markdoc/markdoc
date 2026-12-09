@@ -276,7 +276,7 @@ func check(n *markdoc.Node) {
 	if len(n.Annotations) > 0 || n.Slots.Len() > 0 {
 		fail("Cannot render Markdoc annotations or slots as Markdown")
 	}
-	for _, k := range n.Attributes.Keys() {
+	for k := range n.Attributes.All() {
 		switch n.Attributes.Get(k).(type) {
 		case *markdoc.Node:
 			fail("Cannot render an unresolved Node as Markdown")
@@ -367,7 +367,7 @@ func inlines(nodes []*markdoc.Node) []*markdoc.Node {
 // copyAttributes copies a node's attributes, as {...attributes} does.
 func copyAttributes(n *markdoc.Node) []any {
 	var kv []any
-	for _, k := range n.Attributes.Keys() {
+	for k := range n.Attributes.All() {
 		kv = append(kv, k, n.Attributes.Get(k))
 	}
 	return kv

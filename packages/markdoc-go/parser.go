@@ -375,7 +375,7 @@ func tableTransform(document *Node, conditionalTags []string) {
 		thead := NewNode("thead", nil, nil, "")
 		tbody := NewNode("tbody", nil, nil, "")
 		attrs := NewOrderedMap()
-		for _, k := range node.Attributes.Keys() {
+		for k := range node.Attributes.All() {
 			attrs.Set(k, node.Attributes.Get(k))
 		}
 		table := NewNode("table", attrs, []*Node{thead, tbody}, "")

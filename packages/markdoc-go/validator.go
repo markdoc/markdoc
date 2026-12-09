@@ -294,7 +294,7 @@ func validateNode(ctx context.Context, node *Node, config *Config) []ValidationE
 
 	attributes := mergedAttributes(schema)
 
-	for _, key := range node.Slots.Keys() {
+	for key := range node.Slots.All() {
 		if !hasSlot(schema, key) {
 			errors = append(errors, ValidationError{
 				ID: "slot-undefined", Level: LevelError,
@@ -303,7 +303,7 @@ func validateNode(ctx context.Context, node *Node, config *Config) []ValidationE
 		}
 	}
 
-	for _, key := range node.Attributes.Keys() {
+	for key := range node.Attributes.All() {
 		value := node.Attributes.Get(key)
 		attrib, ok := lookupAttribute(attributes, key)
 		if !ok {
@@ -493,7 +493,7 @@ func validateTree(ctx context.Context, content *Node, config *Config) ([]Validat
 			output = append(output, toValidateError(node, e))
 		}
 		children := make([]*Node, 0, node.Slots.Len()+len(node.Children))
-		for _, k := range node.Slots.Keys() {
+		for k := range node.Slots.All() {
 			children = append(children, node.Slots.Get(k).(*Node))
 		}
 		children = append(children, node.Children...)

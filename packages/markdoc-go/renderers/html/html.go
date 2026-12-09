@@ -166,7 +166,7 @@ func (r *renderer) renderTag(t *markdoc.Tag) {
 	}
 
 	r.write("<" + t.Name)
-	for _, k := range t.Attributes.Keys() {
+	for k := range t.Attributes.All() {
 		if v := t.Attributes.Get(k); !js.IsNullish(v) && isAttributeName(k) {
 			r.write(" " + strings.ToLower(k) + `="` + escapeHTML(js.ToString(v)) + `"`)
 		}

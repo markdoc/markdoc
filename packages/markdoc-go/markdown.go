@@ -362,7 +362,7 @@ func formatMarkdownNode(n *Node, o formatOptions) []any {
 	if len(n.Annotations) > 0 {
 		markdownErrorf("Cannot render Markdoc annotations as Markdown")
 	}
-	for _, k := range n.Attributes.Keys() {
+	for k := range n.Attributes.All() {
 		if v := n.Attributes.Get(k); isAst(v) {
 			markdownErrorf("Cannot render an unresolved %s as Markdown", mdtype(v))
 		}

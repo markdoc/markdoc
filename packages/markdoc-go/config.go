@@ -235,7 +235,7 @@ func orderAttributes(lists ...[]SchemaAttribute) []SchemaAttribute {
 		}
 	}
 	out := make([]SchemaAttribute, 0, order.Len())
-	for _, k := range order.Keys() {
+	for k := range order.All() {
 		out = append(out, order.Get(k).(SchemaAttribute))
 	}
 	return out

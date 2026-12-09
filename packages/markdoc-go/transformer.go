@@ -204,7 +204,7 @@ func (n *Node) Resolve(ctx context.Context, config *Config) (*Node, error) {
 	}
 	out.Attributes = attributes.(*OrderedMap)
 	out.Slots = NewOrderedMap()
-	for _, k := range n.Slots.Keys() {
+	for k := range n.Slots.All() {
 		s, err := n.Slots.Get(k).(*Node).Resolve(ctx, config)
 		if err != nil {
 			return nil, err
@@ -238,8 +238,8 @@ func resolveValue(ctx context.Context, v any, config *Config) (any, error) {
 			return NewOrderedMap(), nil
 		}
 		out := NewOrderedMap()
-		for _, k := range v.Keys() {
-			r, err := resolveValue(ctx, v.values[k], config)
+		for k, x := range v.All() {
+			r, err := resolveValue(ctx, x, config)
 			if err != nil {
 				return nil, err
 			}

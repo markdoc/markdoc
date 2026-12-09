@@ -261,7 +261,7 @@ func reviveNode(m *OrderedMap) (*Node, error) {
 		}
 	}
 	if slots, ok := m.Get("slots").(*OrderedMap); ok {
-		for _, k := range slots.Keys() {
+		for k := range slots.All() {
 			if s, ok := slots.Get(k).(*Node); ok {
 				n.Slots.Set(k, s)
 			}

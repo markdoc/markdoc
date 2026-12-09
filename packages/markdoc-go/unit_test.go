@@ -6,6 +6,7 @@ package markdoc
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -452,5 +453,56 @@ func TestDescendants(t *testing.T) {
 	}
 	if count != 3 {
 		t.Errorf("break after the third node visited %d", count)
+	}
+}
+
+func TestIsArrayIndex(t *testing.T) {
+	for k, want := range map[string]bool{
+		"0": true, "7": true, "10": true, "4294967294": true,
+		"": false, "00": false, "01": false, "-1": false, "+1": false, "1.0": false,
+		"4294967295": false, "4294967296": false, "99999999999": false, "a": false, "1a": false,
+	} {
+		if got := isArrayIndex(k); got != want {
+			t.Errorf("isArrayIndex(%q) = %v, want %v", k, got, want)
+		}
+	}
+}
+
+func TestOrderedMapOrderAndIndex(t *testing.T) {
+	var m OrderedMap // the zero value is usable
+	keys := []string{"b", "10", "a", "2", "c", "d", "e", "f", "g", "h", "0", "i", "j"}
+	for i, k := range keys {
+		m.Set(k, i)
+	}
+	m.Set("a", "updated") // replacing a value keeps the key's place
+	want := []string{"0", "2", "10", "b", "a", "c", "d", "e", "f", "g", "h", "i", "j"}
+	if got := m.Keys(); !slices.Equal(got, want) {
+		t.Fatalf("Keys() = %v, want %v", got, want)
+	}
+	var got []string
+	for k, v := range m.All() {
+		got = append(got, k)
+		if k == "a" && v != "updated" {
+			t.Errorf("a = %v", v)
+		}
+		if k == "j" && v != 12 {
+			t.Errorf("j = %v", v)
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("All() = %v, want %v", got, want)
+	}
+	if m.Len() != len(keys) || !m.Has("j") || m.Has("z") || m.Get("2") != 3 {
+		t.Errorf("Len %d, Has(j) %v, Has(z) %v, Get(2) %v", m.Len(), m.Has("j"), m.Has("z"), m.Get("2"))
+	}
+	if v, ok := m.Lookup("z"); ok || v != nil {
+		t.Errorf("Lookup(z) = %v, %v", v, ok)
+	}
+	var nilMap *OrderedMap
+	if nilMap.Len() != 0 || nilMap.Has("a") || nilMap.Get("a") != nil || nilMap.Keys() != nil {
+		t.Error("nil map is not empty")
+	}
+	for range nilMap.All() {
+		t.Error("nil map yielded")
 	}
 }

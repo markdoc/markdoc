@@ -173,7 +173,7 @@ func formatAttributes(n *Node) []string {
 			out = append(out, s)
 		}
 	}
-	for _, key := range n.Attributes.Keys() {
+	for key := range n.Attributes.All() {
 		value := n.Attributes.Get(key)
 		// A class that isn't a valid identifier is formatted as a regular
 		// attribute, without the '.' sigil.
