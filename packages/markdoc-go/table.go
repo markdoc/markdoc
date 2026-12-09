@@ -49,9 +49,16 @@ func (p *tableParser) Open(parent gast.Node, reader text.Reader, pc parser.Conte
 	if pc.BlockOffset() < 0 || pc.BlockIndent() >= 4 {
 		return nil, parser.NoChildren
 	}
+	// Trigger runs the parser where goldmark opens a list's next item, and
+	// a list's children must be items.
+	if _, ok := parent.(*gast.List); ok {
+		return nil, parser.NoChildren
+	}
 	// A lazy continuation line cannot start a table: markdown-it checks the
-	// delimiter row against the container's indentation.
-	if last := pc.LastOpenedBlock().Node; gast.IsParagraph(last) && last.Parent() != parent {
+	// delimiter row against the container's indentation. A line that starts
+	// a list item isn't one, as markdown-it's list rule ends the paragraph
+	// and its containers, though goldmark hasn't closed them yet.
+	if last := pc.LastOpenedBlock().Node; gast.IsParagraph(last) && last.Parent() != parent && !startsListItem(reader, pc) {
 		return nil, parser.NoChildren
 	}
 	src := reader.Source()
@@ -74,6 +81,30 @@ func (p *tableParser) Open(parent gast.Node, reader text.Reader, pc parser.Conte
 	table.AppendChild(table, east.NewTableHeader(row))
 	tableStates(pc)[table] = &tableState{aligns: aligns}
 	return table, parser.NoChildren
+}
+
+// startsListItem reports whether the line, after the block offset, starts
+// with a bullet or ordered list marker.
+func startsListItem(reader text.Reader, pc parser.Context) bool {
+	line, _ := reader.PeekLine()
+	pos := pc.BlockOffset()
+	if pos < 0 || pos >= len(line) {
+		return false
+	}
+	i := pos
+	switch line[i] {
+	case '-', '+', '*':
+		i++
+	default:
+		for i < len(line) && i-pos < 9 && line[i] >= '0' && line[i] <= '9' {
+			i++
+		}
+		if i == pos || i >= len(line) || (line[i] != '.' && line[i] != ')') {
+			return false
+		}
+		i++
+	}
+	return i == len(line) || line[i] == ' ' || line[i] == '\t' || line[i] == '\n' || line[i] == '\r'
 }
 
 func (p *tableParser) Continue(node gast.Node, reader text.Reader, pc parser.Context) parser.State {
