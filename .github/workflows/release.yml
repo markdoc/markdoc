@@ -72,6 +72,49 @@ jobs:
           done
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
 
+  # Go modules are versioned by Git tags. When a Version Packages merge bumps
+  # packages/markdoc-go/package.json, tag that commit with the version Go
+  # expects for a module in a subdirectory: packages/markdoc-go/vX.Y.Z.
+  tag-go:
+    needs: version
+    if: needs.version.outputs.hasChangesets == 'false'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Tag the Go module version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version=$(jq -er .version packages/markdoc-go/package.json)
+          if [ "$version" = "0.0.0" ]; then
+            echo "markdoc-go has not been released yet"
+            exit 0
+          fi
+          major=${version%%.*}
+          module=$(awk '/^module /{print $2}' packages/markdoc-go/go.mod)
+          if [ "$major" -ge 2 ] && [ "${module##*/}" != "v$major" ]; then
+            echo "::error::v$version needs the module path to end in /v$major, but go.mod declares $module"
+            exit 1
+          fi
+          tag="packages/markdoc-go/v$version"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" > /dev/null 2>&1; then
+            echo "$tag already exists"
+            exit 0
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" > /dev/null
+          echo "Tagged $GITHUB_SHA as $tag"
+          # Ask the Go module proxy to fetch the version, which also lists it
+          # on pkg.go.dev. Failing to is not fatal: the proxy fetches it on
+          # first use.
+          curl --silent --show-error --fail --retry 3 --output /dev/null \
+            "https://proxy.golang.org/$module/@v/v$version.info" ||
+            echo "::warning::The Go module proxy could not fetch $module@v$version yet"
+
   publish:
     needs: check
     if: needs.check.outputs.publish == 'true'

@@ -56,11 +56,23 @@ export default withMarkdoc()({
     ];
   },
   rewrites() {
-    return [
-      {
-        source: '/spec',
-        destination: '/spec.html'
-      }
-    ];
+    return {
+      // The Go module's import path, markdoc.dev/markdoc, shares its prefix
+      // with the route @markdoc/next.js serves Markdown from, so send `go get`
+      // to the go-import route before the filesystem matches that one.
+      beforeFiles: [
+        {
+          source: '/markdoc/:path*',
+          has: [{ type: 'query', key: 'go-get', value: '1' }],
+          destination: '/go-import'
+        }
+      ],
+      afterFiles: [
+        {
+          source: '/spec',
+          destination: '/spec.html'
+        }
+      ]
+    };
   }
 });
