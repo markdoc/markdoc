@@ -164,13 +164,51 @@ func handleAttrs(token *mdToken, typ string) *OrderedMap {
 }
 
 type parseState struct {
-	// lines holds each node's lines by reference: JS nodes without a map share
-	// their parent's array, so a later push is visible through both.
-	lines       map[*Node]*[]int
-	nodes       []*Node
+	nodes []*Node
+	// refs holds the lines of each node in nodes by reference: JS nodes
+	// without a map share their parent's array, so a later push is visible
+	// through both. all records every node's reference, to set Lines at
+	// the end.
+	refs        []*lineRef
+	all         []nodeLines
 	file        string
 	handleSlots bool
 	addLocation bool
+}
+
+// lineRef is a node's line numbers, with room for the opening and closing
+// maps of most nodes without another allocation.
+type lineRef struct {
+	lines []int
+	buf   [4]int
+}
+
+func newLineRef(lines []int) *lineRef {
+	r := &lineRef{}
+	r.lines = append(r.buf[:0], lines...)
+	return r
+}
+
+type nodeLines struct {
+	node *Node
+	ref  *lineRef
+}
+
+// located is a Location and the ints its fields point to, allocated
+// together.
+type located struct {
+	loc  Location
+	ints [4]int
+}
+
+func (s *parseState) push(node *Node, ref *lineRef) {
+	s.nodes = append(s.nodes, node)
+	s.refs = append(s.refs, ref)
+}
+
+func (s *parseState) pop() {
+	s.nodes = s.nodes[:len(s.nodes)-1]
+	s.refs = s.refs[:len(s.refs)-1]
 }
 
 func (s *parseState) handleToken(token *mdToken, inlineParent *Node) {
@@ -217,10 +255,10 @@ func (s *parseState) handleToken(token *mdToken, inlineParent *Node) {
 
 	if token.Nesting < 0 {
 		if parent.Type == typeName && parent.Tag == tag {
-			if ref := s.lines[parent]; ref != nil && token.Map != nil {
-				*ref = append(*ref, token.Map...)
+			if ref := s.refs[len(s.refs)-1]; ref != nil && token.Map != nil {
+				ref.lines = append(ref.lines, token.Map...)
 			}
-			s.nodes = s.nodes[:len(s.nodes)-1]
+			s.pop()
 			return
 		}
 		errors = append(errors, ValidationError{
@@ -231,26 +269,28 @@ func (s *parseState) handleToken(token *mdToken, inlineParent *Node) {
 
 	node := NewNode(typeName, handleAttrs(token, typeName), nil, tag)
 	node.Errors = errors
+	var ref *lineRef
 	if s.addLocation {
-		ref := s.lines[parent]
-		if token.Map != nil {
-			m := append([]int{}, token.Map...)
-			ref = &m
-		} else if ref == nil {
-			ref = &[]int{}
+		ref = s.refs[len(s.refs)-1]
+		if token.Map != nil || ref == nil {
+			ref = newLineRef(token.Map)
 		}
-		s.lines[node] = ref
-		node.Lines = *ref
-		loc := &Location{File: s.file}
+		s.all = append(s.all, nodeLines{node, ref})
+		node.Lines = ref.lines
+		l := &located{loc: Location{File: s.file}}
+		loc := &l.loc
 		if len(node.Lines) > 0 {
-			loc.Start.Line = intp(node.Lines[0])
+			l.ints[0] = node.Lines[0]
+			loc.Start.Line = &l.ints[0]
 		}
 		if len(node.Lines) > 1 {
-			loc.End.Line = intp(node.Lines[1])
+			l.ints[1] = node.Lines[1]
+			loc.End.Line = &l.ints[1]
 		}
 		if token.Position != nil {
-			loc.Start.Character = intp(token.Position[0])
-			loc.End.Character = intp(token.Position[1])
+			l.ints[2], l.ints[3] = token.Position[0], token.Position[1]
+			loc.Start.Character = &l.ints[2]
+			loc.End.Character = &l.ints[3]
 		}
 		node.Location = loc
 	}
@@ -270,7 +310,7 @@ func (s *parseState) handleToken(token *mdToken, inlineParent *Node) {
 	}
 
 	if token.Nesting > 0 {
-		s.nodes = append(s.nodes, node)
+		s.push(node, ref)
 	}
 
 	if token.Children == nil {
@@ -281,21 +321,23 @@ func (s *parseState) handleToken(token *mdToken, inlineParent *Node) {
 		inlineParent = parent
 	}
 
-	s.nodes = append(s.nodes, node)
+	s.push(node, ref)
 	if typeName != "image" {
 		for _, child := range token.Children {
 			s.handleToken(child, inlineParent)
 		}
 	}
-	s.nodes = s.nodes[:len(s.nodes)-1]
+	s.pop()
 }
 
 // ParseTokens converts a token stream into a Markdoc AST.
 func parseTokens(tokens []*mdToken, args *parseOptions) *Node {
 	doc := NewNode("document", nil, nil, "")
+	docLines := newLineRef(nil)
 	s := &parseState{
-		lines:       map[*Node]*[]int{doc: {}},
 		nodes:       []*Node{doc},
+		refs:        []*lineRef{docLines},
+		all:         []nodeLines{{doc, docLines}},
 		file:        args.file,
 		handleSlots: args.slots,
 		addLocation: !args.noLocation,
@@ -313,8 +355,8 @@ func parseTokens(tokens []*mdToken, args *parseOptions) *Node {
 			Message: "Node '" + name + "' is missing closing",
 		})
 	}
-	for node, ref := range s.lines {
-		node.Lines = *ref
+	for _, nl := range s.all {
+		nl.node.Lines = nl.ref.lines
 	}
 	conditionalTags := args.conditionalTags
 	if conditionalTags == nil {
