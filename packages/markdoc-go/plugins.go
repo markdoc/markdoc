@@ -186,7 +186,9 @@ func (p *annotationBlockParser) Open(parent gast.Node, reader text.Reader, pc pa
 		line, _ := reader.PeekLine()
 		_, offset = util.IndentWidth(line, reader.LineOffset())
 	}
-	start := seg.Start + offset
+	// The line starts with seg.Padding spaces for a tab a container's
+	// indentation took part of, which seg.Start is past.
+	start := seg.Start + max(offset-seg.Padding, 0)
 	if !strings.HasPrefix(src[start:], tagOpen) {
 		return nil, parser.NoChildren
 	}
@@ -615,6 +617,36 @@ func indentBefore(src []byte, start, end int, parent gast.Node) string {
 	return ws
 }
 
+// containerIndentWidth returns how many columns the line holding pos is
+// indented past its containers' markers and indentation, expanding tabs
+// from the start of the line as markdown-it does.
+func containerIndentWidth(src []byte, pos int, parent gast.Node) int {
+	b := bytes.LastIndexByte(src[:pos], '\n') + 1
+	e := bytes.IndexByte(src[pos:], '\n')
+	if e < 0 {
+		e = len(src)
+	} else {
+		e += pos
+	}
+	rest, col, ok := stripContainersAt(string(src[b:e]), parent)
+	if !ok {
+		// A lazy continuation line has no container prefixes to strip.
+		return indentWidth(lineIndent(src, pos, parent))
+	}
+	start := col
+	for i := 0; i < len(rest); i++ {
+		switch rest[i] {
+		case ' ':
+			col++
+		case '\t':
+			col += 4 - col%4
+		default:
+			return col - start
+		}
+	}
+	return col - start
+}
+
 // markdown-it's reference rule rejects definitions indented 4+ columns, and
 // with indented code disabled such lines start a paragraph instead.
 type linkReferenceTransformer struct{}
@@ -623,7 +655,7 @@ func (linkReferenceTransformer) Transform(node *gast.Paragraph, reader text.Read
 	lines := node.Lines()
 	if lines.Len() > 0 {
 		first := lines.At(0)
-		if len(lineIndent(reader.Source(), first.Start, node.Parent())) > 3 {
+		if containerIndentWidth(reader.Source(), first.Start, node.Parent()) > 3 {
 			return
 		}
 	}

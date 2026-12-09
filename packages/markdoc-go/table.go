@@ -76,7 +76,8 @@ func (p *tableParser) Open(parent gast.Node, reader text.Reader, pc parser.Conte
 	table := east.NewTable()
 	table.Alignments = aligns
 	row := east.NewTableRow(aligns)
-	for i, cell := range tableCells(header, seg.Start, len(aligns)) {
+	// seg.Start is past any padding, which the line starts with as spaces.
+	for i, cell := range tableCells(header, seg.Start-seg.Padding, len(aligns)) {
 		row.AppendChild(row, newCell(cell, aligns[i]))
 	}
 	table.AppendChild(table, east.NewTableHeader(row))
@@ -120,11 +121,11 @@ func (p *tableParser) Continue(node gast.Node, reader text.Reader, pc parser.Con
 	}
 	w, pos := util.IndentWidth(line, reader.LineOffset())
 	rest := strings.TrimRight(string(line[pos:]), "\n")
-	if strings.TrimSpace(rest) == "" || w >= 4 || terminatesTable(blockSourceFor(reader, pc).src, seg.Start+pos, rest) {
+	if strings.TrimSpace(rest) == "" || w >= 4 || terminatesTable(blockSourceFor(reader, pc).src, seg.Start-seg.Padding+pos, rest) {
 		return parser.Close
 	}
 	row := east.NewTableRow(st.aligns)
-	for i, cell := range tableCells(strings.TrimRight(string(line), "\n"), seg.Start, len(st.aligns)) {
+	for i, cell := range tableCells(strings.TrimRight(string(line), "\n"), seg.Start-seg.Padding, len(st.aligns)) {
 		row.AppendChild(row, newCell(cell, st.aligns[i]))
 	}
 	node.AppendChild(node, row)
@@ -278,27 +279,67 @@ func nextContainerLine(src []byte, offset int, parent gast.Node) (string, bool) 
 // indentation of enclosing list items from a raw line, approximating
 // markdown-it's per-line block offsets.
 func stripContainers(next string, parent gast.Node) (string, bool) {
+	rest, _, ok := stripContainersAt(next, parent)
+	return rest, ok
+}
+
+// stripContainersAt is stripContainers, which also returns the column the
+// rest of the line starts at.
+func stripContainersAt(next string, parent gast.Node) (string, int, bool) {
 	var containers []gast.Node
 	for n := parent; n != nil; n = n.Parent() {
 		containers = append([]gast.Node{n}, containers...)
 	}
+	col := 0
 	for _, n := range containers {
 		switch n := n.(type) {
 		case *gast.Blockquote:
-			t := strings.TrimLeft(next, " ")
-			if len(next)-len(t) > 3 || !strings.HasPrefix(t, ">") {
-				return "", false
+			t, c := skipColumns(next, col, 3)
+			if !strings.HasPrefix(t, ">") {
+				return "", 0, false
 			}
-			next = strings.TrimPrefix(t[1:], " ")
+			col = c + 1
+			// The space after the marker is optional, and only one column
+			// of a tab.
+			next = t[1:]
+			if strings.HasPrefix(next, " ") || strings.HasPrefix(next, "\t") {
+				next, col = skipColumns(next, col, 1)
+			}
 		case *gast.ListItem:
-			t := strings.TrimLeft(next, " ")
-			if len(next)-len(t) < n.Offset && t != "" {
-				return "", false
+			t, c := skipColumns(next, col, n.Offset)
+			if c-col < n.Offset && strings.TrimSpace(t) != "" {
+				return "", 0, false
 			}
-			next = next[min(n.Offset, len(next)-len(t)):]
+			next, col = t, c
 		}
 	}
-	return next, true
+	return next, col, true
+}
+
+// skipColumns removes up to max columns of leading spaces and tabs from s,
+// which starts at column col, expanding tabs to the next multiple of 4. A
+// tab that spans past max leaves its remaining columns as spaces. It
+// returns the rest and its column.
+func skipColumns(s string, col, max int) (string, int) {
+	end := col + max
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case ' ':
+			if col+1 > end {
+				return s[i:], col
+			}
+			col++
+		case '\t':
+			next := col + 4 - col%4
+			if next > end {
+				return strings.Repeat(" ", next-end) + s[i+1:], end
+			}
+			col = next
+		default:
+			return s[i:], col
+		}
+	}
+	return "", col
 }
 
 // terminatesTable reports whether a block rule with markdown-it's
