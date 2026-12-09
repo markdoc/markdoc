@@ -157,6 +157,9 @@ It doesn't support:
   patterns that need lookaround or backreferences have no equivalent.
 - **Lists of nodes.** Resolve, Transform and Validate take one node, and each
   partial is one document.
+- **Call stack limits.** Where JS would overflow its call stack and throw a
+  `RangeError`, which in Go is a fatal error, Transform returns an error
+  instead: partials can include partials 128 deep.
 
 ## Development
 

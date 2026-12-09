@@ -2,6 +2,7 @@ package markdoc
 
 import (
 	"context"
+	"fmt"
 
 	"markdoc.dev/markdoc/internal/js"
 )
@@ -80,6 +81,14 @@ func (partialFileType) Validate(_ context.Context, value any, config *Config, _ 
 	}}
 }
 
+// maxPartialDepth is how deeply partials can include partials. JS has no
+// limit but its call stack's, where it throws a RangeError; Go's stack
+// overflow can't be recovered, so a partial that includes itself without
+// end is an error instead.
+const maxPartialDepth = 128
+
+type partialDepthKey struct{}
+
 // transformPartial renders the partial named by the file attribute, with
 // its variables added to the config's.
 func transformPartial(ctx context.Context, node *Node, config *Config) (any, error) {
@@ -91,6 +100,11 @@ func transformPartial(ctx context.Context, node *Node, config *Config) (any, err
 	if partial == nil {
 		return nil, nil
 	}
+	depth, _ := ctx.Value(partialDepthKey{}).(int)
+	if depth >= maxPartialDepth {
+		return nil, fmt.Errorf("markdoc: partial %q included more than %d partials deep", js.ToString(file), maxPartialDepth)
+	}
+	ctx = context.WithValue(ctx, partialDepthKey{}, depth+1)
 
 	scoped := Config{}
 	if config != nil {
