@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	gast "github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/parser"
@@ -74,9 +75,67 @@ func findTagEnd(content string, start int) int {
 	return -1
 }
 
-// utf16Offset converts a byte offset in s to a UTF-16 offset.
-func utf16Offset(s string, byteOffset int) int {
-	return utf16Len([]rune(s[:byteOffset]))
+// utf16Cursor converts byte offsets in s to UTF-16 offsets, counting on from
+// the previous offset, so converting increasing offsets is linear overall.
+// Offsets must be next to an ASCII byte, or at either end of s: no rune
+// decoded from s spans an ASCII byte, so counting in pieces split there
+// gives the same result as counting from the start.
+type utf16Cursor struct {
+	s    string
+	b, u int
+}
+
+func (c *utf16Cursor) offset(b int) int {
+	if b < c.b {
+		c.b, c.u = 0, 0
+	}
+	c.u += utf16Count(c.s[c.b:b])
+	c.b = b
+	return c.u
+}
+
+// utf16Count returns the UTF-16 length of s, counting each invalid byte as
+// one unit as converting it to []rune does.
+func utf16Count(s string) int {
+	n := 0
+	for i := 0; i < len(s); {
+		if s[i] < utf8.RuneSelf {
+			n++
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r >= 0x10000 {
+			n += 2
+		} else {
+			n++
+		}
+		i += size
+	}
+	return n
+}
+
+var blockSourceKey = parser.NewContextKey()
+
+// blockSource is the document the annotations block rule reads, converted to
+// a string once per parse, with a cursor for UTF-16 offsets in it. Converting
+// and counting from the start for each tag made parsing quadratic.
+type blockSource struct {
+	data    []byte
+	src     string
+	offsets utf16Cursor
+}
+
+func blockSourceFor(reader text.Reader, pc parser.Context) *blockSource {
+	data := reader.Source()
+	if s, ok := pc.Get(blockSourceKey).(*blockSource); ok &&
+		len(s.data) == len(data) && (len(data) == 0 || &s.data[0] == &data[0]) {
+		return s
+	}
+	src := string(data)
+	s := &blockSource{data: data, src: src, offsets: utf16Cursor{s: src}}
+	pc.Set(blockSourceKey, s)
+	return s
 }
 
 // blockTagEnd checks the annotations block rule's conditions for a tag at
@@ -117,7 +176,8 @@ type annotationBlockParser struct{}
 func (p *annotationBlockParser) Trigger() []byte { return []byte{'{'} }
 
 func (p *annotationBlockParser) Open(parent gast.Node, reader text.Reader, pc parser.Context) (gast.Node, parser.State) {
-	src := string(reader.Source())
+	source := blockSourceFor(reader, pc)
+	src := source.src
 	lineNum, seg := reader.Position()
 	offset := pc.BlockOffset()
 	if offset < 0 {
@@ -166,7 +226,7 @@ func (p *annotationBlockParser) Open(parent gast.Node, reader text.Reader, pc pa
 		return nil, parser.NoChildren
 	}
 
-	contentStart := utf16Offset(src, start+len(tagOpen))
+	contentStart := source.offsets.offset(start + len(tagOpen))
 	token := createToken(content, &contentStart)
 	token.Map = []int{lineNum, lineNum + lines}
 	// markdown-it skips the tag's lines whatever they contain, even lines
@@ -360,7 +420,8 @@ func parseTags(content string, firstLine int) []*mdToken {
 	line := firstLine + 1
 	var output []*mdToken
 	start := 0
-	u := func(b int) int { return utf16Offset(content, b) }
+	// Line starts and tag starts each increase, so each gets a cursor.
+	lineStarts, tagStarts := utf16Cursor{s: content}, utf16Cursor{s: content}
 
 	for pos := 0; pos < len(content); pos++ {
 		if content[pos] == '\n' {
@@ -387,9 +448,9 @@ func parseTags(content string, firstLine int) []*mdToken {
 
 		lineStartU := -1
 		if lineStart >= 0 {
-			lineStartU = u(lineStart)
+			lineStartU = lineStarts.offset(lineStart)
 		}
-		contentStart := u(pos) - lineStartU
+		contentStart := tagStarts.offset(pos) - lineStartU
 		tag := parseTagToken(js.Trim(inner), line, contentStart)
 
 		precedingTextEnd := pos

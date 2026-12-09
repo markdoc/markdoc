@@ -5,6 +5,7 @@ package markdoc
 // would take, and accepts any other non-empty line as a row.
 
 import (
+	"bytes"
 	"strings"
 
 	gast "github.com/yuin/goldmark/ast"
@@ -87,7 +88,7 @@ func (p *tableParser) Continue(node gast.Node, reader text.Reader, pc parser.Con
 	}
 	w, pos := util.IndentWidth(line, reader.LineOffset())
 	rest := strings.TrimRight(string(line[pos:]), "\n")
-	if strings.TrimSpace(rest) == "" || w >= 4 || terminatesTable(string(reader.Source()), seg.Start+pos, rest) {
+	if strings.TrimSpace(rest) == "" || w >= 4 || terminatesTable(blockSourceFor(reader, pc).src, seg.Start+pos, rest) {
 		return parser.Close
 	}
 	row := east.NewTableRow(st.aligns)
@@ -219,15 +220,17 @@ func markdownItTable(header, delim string) ([]east.Alignment, bool) {
 // nextContainerLine returns the line after the one at offset, with its
 // container prefixes removed.
 func nextContainerLine(src []byte, offset int, parent gast.Node) (string, bool) {
-	i := strings.IndexByte(string(src[offset:]), '\n')
+	// Search the bytes and convert only the line: converting the rest of
+	// the document for each table made parsing quadratic.
+	i := bytes.IndexByte(src[offset:], '\n')
 	if i < 0 {
 		return "", false
 	}
-	next := string(src[offset+i+1:])
-	if j := strings.IndexByte(next, '\n'); j >= 0 {
+	next := src[offset+i+1:]
+	if j := bytes.IndexByte(next, '\n'); j >= 0 {
 		next = next[:j]
 	}
-	return stripContainers(next, parent)
+	return stripContainers(string(next), parent)
 }
 
 // stripContainers removes the markers of enclosing blockquotes and the

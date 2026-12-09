@@ -5,6 +5,7 @@ package markdoc
 // stream so parser.go can follow parser.ts line for line.
 
 import (
+	"bytes"
 	"strconv"
 	"strings"
 
@@ -251,7 +252,7 @@ func (c *converter) block(n gast.Node) {
 
 func (c *converter) thematicMarkup(n *gast.ThematicBreak) string {
 	line := c.src[c.lineStarts[c.lineOf(n.Pos())]:]
-	if i := strings.IndexByte(string(line), '\n'); i >= 0 {
+	if i := bytes.IndexByte(line, '\n'); i >= 0 {
 		line = line[:i]
 	}
 	var b strings.Builder
@@ -325,11 +326,11 @@ func (c *converter) lineText(line int) string {
 	if line >= len(c.lineStarts) {
 		return ""
 	}
-	s := string(c.src[c.lineStarts[line]:])
-	if i := strings.IndexByte(s, '\n'); i >= 0 {
+	s := c.src[c.lineStarts[line]:]
+	if i := bytes.IndexByte(s, '\n'); i >= 0 {
 		s = s[:i]
 	}
-	return s
+	return string(s)
 }
 
 func (c *converter) list(n *gast.List) {
