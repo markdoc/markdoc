@@ -108,11 +108,11 @@ func normalize(s string) string {
 func (t *mdTokenizer) tokenize(content string) []*mdToken {
 	src := []byte(normalize(content))
 	pc := parser.NewContext()
-	rec := &lineRecorder{ends: map[gast.Node]int{}}
+	rec := &lineRecorder{ends: map[gast.Node]int{}, lines: countLines(src), truncated: map[gast.Node]bool{}}
 	pc.Set(recorderKey, rec)
 	doc := t.parser.Parse(text.NewReader(src), parser.WithContext(pc))
 
-	c := &converter{src: src, lines: countLines(src), rec: rec, ends: map[gast.Node]int{}, lineStarts: lineStarts(src)}
+	c := &converter{src: src, lines: rec.lines, rec: rec, ends: map[gast.Node]int{}, lineStarts: lineStarts(src)}
 	c.blocks(doc)
 	c.markTight()
 	annotateFences(c.tokens)
@@ -150,7 +150,22 @@ var recorderKey = parser.NewContextKey()
 
 type lineRecorder struct {
 	ends map[gast.Node]int
+	// lines is countLines(src).
+	lines int
+	// tagLevel is the nesting of the block tags opened so far, which add to
+	// markdown-it's level although goldmark parses them as leaves.
+	tagLevel int
+	// truncated holds the containers whose blocks reached maxNesting, which
+	// markdown-it ends at the line it would have tokenized them to.
+	truncated map[gast.Node]bool
+	// dropped holds the containers, nil being the document, whose remaining
+	// lines markdown-it drops because a list item in them reached
+	// maxNesting: it tokenizes items up to their container's end.
+	dropped []gast.Node
 }
+
+// maxNesting is markdown-it's default maxNesting.
+const maxNesting = 100
 
 type recordingParser struct {
 	parser.BlockParser
@@ -158,12 +173,80 @@ type recordingParser struct {
 
 func recorded(p parser.BlockParser) parser.BlockParser { return &recordingParser{p} }
 
+// Open opens no block at markdown-it's maxNesting level, where its block
+// tokenizer drops the rest of the container. It also keeps goldmark from
+// building trees deeper than markdown-it would, which hostile input could
+// make it do slowly.
+func (p *recordingParser) Open(parent gast.Node, reader text.Reader, pc parser.Context) (gast.Node, parser.State) {
+	rec := pc.Get(recorderKey).(*lineRecorder)
+	if rec.isDropped(parent) {
+		return nil, parser.NoChildren
+	}
+	// markdown-it's list rule opens an item with its list, whatever the
+	// level; only the item's content is checked.
+	if _, ok := parent.(*gast.List); !ok && blockLevel(parent)+rec.tagLevel >= maxNesting {
+		if !rec.truncated[parent] {
+			rec.truncated[parent] = true
+			if _, ok := parent.(*gast.ListItem); ok {
+				rec.dropped = append(rec.dropped, enclosingQuote(parent))
+			}
+		}
+		return nil, parser.NoChildren
+	}
+	node, state := p.BlockParser.Open(parent, reader, pc)
+	if b, ok := node.(*annotationBlock); ok {
+		rec.tagLevel += b.token.Nesting
+	}
+	return node, state
+}
+
+// isDropped reports whether n is inside a container whose remaining lines
+// markdown-it drops.
+func (rec *lineRecorder) isDropped(n gast.Node) bool {
+	for _, d := range rec.dropped {
+		if d == nil {
+			return true
+		}
+		for p := n; p != nil; p = p.Parent() {
+			if p == d {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// enclosingQuote is n's innermost enclosing blockquote, or nil, whose lines
+// markdown-it's blockquote rule limits its contents to.
+func enclosingQuote(n gast.Node) gast.Node {
+	for p := n.Parent(); p != nil; p = p.Parent() {
+		if _, ok := p.(*gast.Blockquote); ok {
+			return p
+		}
+	}
+	return nil
+}
+
+// blockLevel is markdown-it's level inside parent from its containers:
+// blockquote_open, bullet_list_open or ordered_list_open, and
+// list_item_open each nest one level.
+func blockLevel(n gast.Node) int {
+	level := 0
+	for ; n != nil; n = n.Parent() {
+		switch n.(type) {
+		case *gast.Blockquote, *gast.List, *gast.ListItem:
+			level++
+		}
+	}
+	return level
+}
+
 func (p *recordingParser) Close(node gast.Node, reader text.Reader, pc parser.Context) {
 	p.BlockParser.Close(node, reader, pc)
 	line, _ := reader.Position()
 	// At EOF the reader stays on the last line; markdown-it ends at lineMax.
 	if next, _ := reader.PeekLine(); next == nil {
-		line = countLines(reader.Source())
+		line = pc.Get(recorderKey).(*lineRecorder).lines
 	}
 	pc.Get(recorderKey).(*lineRecorder).ends[node] = line
 }

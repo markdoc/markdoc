@@ -113,6 +113,9 @@ func (c *converter) computeEnd(n gast.Node) int {
 		return c.tableStart(n) + 1 + n.ChildCount()
 	case *gast.Blockquote:
 		next := c.recordedEnd(n)
+		if c.rec.truncated[n] {
+			return next
+		}
 		if last, ok := c.lastEnd(n); ok {
 			return c.afterTokenize(last, next, n)
 		}
@@ -121,6 +124,9 @@ func (c *converter) computeEnd(n gast.Node) int {
 		return c.end(n.LastChild())
 	case *gast.ListItem:
 		endLine, quoted := c.containerEnd(n.Parent())
+		if c.rec.truncated[n] {
+			return endLine
+		}
 		start := c.lineOf(n.Pos())
 		if last, ok := c.lastEnd(n); ok {
 			return c.afterTokenize(last, endLine, quoted)
