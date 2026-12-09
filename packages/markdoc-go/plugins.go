@@ -799,12 +799,40 @@ func (p *linkParser) Parse(parent gast.Node, block text.Reader, pc parser.Contex
 				rest = append(rest, next...)
 			}
 			block.SetPosition(l, pos)
+			if isBlankBytes(rest) {
+				// With nothing after the parenthesis, markdown-it's link
+				// rule fails before it tries a reference.
+				return nil
+			}
 		}
-		if dest, ok := linkDestination(rest); ok && !validateLink(normalizeLink(unescapeAll(dest))) {
-			return nil
+		// markdown-it's inline link fails on a destination that is
+		// unbalanced or nests more than 32 parentheses, which goldmark would
+		// scan to the end of the paragraph for, and on one validateLink
+		// refuses.
+		if dest, ok := linkDestination(rest); !ok || !validateLink(normalizeLink(unescapeAll(dest))) {
+			// Its link rule tries a reference instead, which goldmark does
+			// when the label isn't followed by a parenthesis. Its image rule
+			// fails outright, leaving `!` as text before any reference link,
+			// where goldmark makes an image of the reference.
+			_, seg := block.Position()
+			return p.InlineParser.Parse(parent, &hiddenParenReader{Reader: block, at: seg.Start + 1}, pc)
 		}
 	}
 	return p.InlineParser.Parse(parent, block, pc)
+}
+
+// hiddenParenReader reads as its Reader does, except that the parenthesis
+// at source position at isn't there.
+type hiddenParenReader struct {
+	text.Reader
+	at int
+}
+
+func (r *hiddenParenReader) Peek() byte {
+	if _, seg := r.Position(); seg.Start == r.at {
+		return 0
+	}
+	return r.Reader.Peek()
 }
 
 // CloseBlock forwards to goldmark's link parser, which turns unmatched
