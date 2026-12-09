@@ -120,3 +120,19 @@ func TestValidateLinkJS(t *testing.T) {
 		}
 	}
 }
+
+// Slots hold nodes, but other values set in them are skipped, not a panic.
+func TestNonNodeSlots(t *testing.T) {
+	doc := Parse("{% x %}\ny\n{% /x %}")
+	doc.Children[0].Slots.Set("s", "not a node")
+	doc.Children[0].Slots.Set("n", (*Node)(nil))
+	ctx := context.Background()
+	if _, err := Transform(ctx, doc, nil); err != nil {
+		t.Error(err)
+	}
+	if _, err := Validate(ctx, doc, nil); err != nil {
+		t.Error(err)
+	}
+	for range doc.Descendants() {
+	}
+}

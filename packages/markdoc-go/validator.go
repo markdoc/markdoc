@@ -493,7 +493,9 @@ func validateTree(ctx context.Context, content *Node, config *Config) ([]Validat
 		}
 		children := make([]*Node, 0, node.Slots.Len()+len(node.Children))
 		for k := range node.Slots.All() {
-			children = append(children, node.Slots.Get(k).(*Node))
+			if s, ok := node.Slots.Get(k).(*Node); ok && s != nil {
+				children = append(children, s)
+			}
 		}
 		children = append(children, node.Children...)
 		next := append(append([]*Node{}, parents...), node)

@@ -101,7 +101,10 @@ func (n *Node) Descendants() iter.Seq[*Node] {
 func (n *Node) descend(yield func(*Node) bool) bool {
 	kids := make([]*Node, 0, n.Slots.Len()+len(n.Children))
 	for k := range n.Slots.All() {
-		kids = append(kids, n.Slots.Get(k).(*Node))
+		// Slots hold nodes, but nothing stops other values being set.
+		if s, ok := n.Slots.Get(k).(*Node); ok && s != nil {
+			kids = append(kids, s)
+		}
 	}
 	kids = append(kids, n.Children...)
 	for _, c := range kids {

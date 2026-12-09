@@ -206,7 +206,12 @@ func (n *Node) Resolve(ctx context.Context, config *Config) (*Node, error) {
 	out.Attributes = &a.attributes
 	out.Slots = &a.slots
 	for k, slot := range n.Slots.All() {
-		s, err := slot.(*Node).Resolve(ctx, config)
+		node, ok := slot.(*Node)
+		if !ok || node == nil {
+			out.Slots.Set(k, slot)
+			continue
+		}
+		s, err := node.Resolve(ctx, config)
 		if err != nil {
 			return nil, err
 		}
