@@ -76,3 +76,20 @@ func TestEqualsUncomparable(t *testing.T) {
 		t.Errorf("got %s", got)
 	}
 }
+
+type testWithFuncs struct {
+	A int    `json:"a"`
+	F func() `json:"f"`
+	G []any  `json:"g"`
+}
+
+// JSON.stringify leaves functions out of objects and writes them as null in
+// arrays, where Go has no encoding for them.
+func TestFuncVariables(t *testing.T) {
+	v := testWithFuncs{A: 1, F: func() {}, G: []any{1, func() {}}}
+	got := mustJSON(t, mustTransform(t, Parse(`{% debug($p) %}`), &Config{Variables: map[string]any{"p": v}}))
+	want := `{"$$mdtype":"Tag","name":"article","attributes":{},"children":["{\n  \"a\": 1,\n  \"g\": [\n    1,\n    null\n  ]\n}"]}`
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

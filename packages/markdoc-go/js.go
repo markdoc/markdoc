@@ -326,6 +326,12 @@ func encodeJS(buf *bytes.Buffer, v any, depth int) error {
 		return encodeArray(buf, items, depth)
 	}
 	rv := reflect.ValueOf(v)
+	if isFuncLike(rv) {
+		// JSON.stringify writes functions as null in arrays, as here, and
+		// leaves them out of objects.
+		buf.WriteString("null")
+		return nil
+	}
 	if rv.Kind() == reflect.Pointer && rv.IsNil() {
 		buf.WriteString("null")
 		return nil
@@ -341,6 +347,16 @@ func encodeJS(buf *bytes.Buffer, v any, depth int) error {
 	}
 	buf.Write(b)
 	return nil
+}
+
+// isFuncLike reports whether v is a Go func or channel, which have no JSON
+// encoding; the closest JS value is a function.
+func isFuncLike(v reflect.Value) bool {
+	switch v.Kind() {
+	case reflect.Func, reflect.Chan, reflect.UnsafePointer:
+		return true
+	}
+	return false
 }
 
 func encodeArray(buf *bytes.Buffer, items []any, depth int) error {
@@ -361,7 +377,7 @@ func encodeObject(buf *bytes.Buffer, keys []string, values []any, depth int) err
 	buf.WriteByte('{')
 	first := true
 	for i, k := range keys {
-		if js.IsUndefined(values[i]) {
+		if js.IsUndefined(values[i]) || isFuncLike(reflect.ValueOf(values[i])) {
 			continue
 		}
 		if !first {
