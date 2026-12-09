@@ -142,8 +142,9 @@ type ValidationError struct {
 	Message string
 	// Location is where the error occurred, if known.
 	Location *Location
-	// HasLocation records whether the location is set at all, as JS
-	// distinguishes `location: null` from an absent location.
+	// HasLocation, with a nil Location, is JS's `location: null`, which JS
+	// distinguishes from an absent location. A non-nil Location is always
+	// set.
 	HasLocation bool
 }
 
@@ -493,7 +494,7 @@ func (e ValidationError) MarshalJSON() ([]byte, error) {
 		o.field("level", e.Level)
 	}
 	o.raw("message", jsonStringWTF8(e.Message))
-	if e.HasLocation {
+	if e.HasLocation || e.Location != nil {
 		o.field("location", e.Location)
 	}
 	return o.bytes()

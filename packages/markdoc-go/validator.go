@@ -457,7 +457,7 @@ func joinPath(path []any) string {
 }
 
 func hasValidLocation(e ValidationError) bool {
-	return e.HasLocation && e.Location != nil && e.Location.Start.Line != nil && e.Location.End.Line != nil
+	return e.Location != nil && e.Location.Start.Line != nil && e.Location.End.Line != nil
 }
 
 func toValidateError(node *Node, e ValidationError) ValidateError {
