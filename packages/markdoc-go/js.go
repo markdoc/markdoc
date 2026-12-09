@@ -7,6 +7,7 @@ package markdoc
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"math"
 	"reflect"
 	"sort"
@@ -28,10 +29,14 @@ var Undefined = UndefinedType{}
 // Truthy reports whether a condition holds, as the `if` tag and the `and`,
 // `or` and `not` functions decide it: every value except false, nil and
 // Undefined is true. Unlike JS truthiness, 0 and "" are true.
-func Truthy(v any) bool { return v != false && !js.IsNullish(v) }
+func Truthy(v any) bool {
+	v = js.Primitive(v)
+	return v != false && !js.IsNullish(v)
+}
 
 // isObject reports whether typeof v is "object" in JS (including null).
 func isObject(v any) bool {
+	v = js.Primitive(v)
 	switch v.(type) {
 	case nil, *OrderedMap, []any, map[string]any, *Variable, *Function, *Node, *Tag:
 		return true
@@ -52,6 +57,7 @@ func isObject(v any) bool {
 // strictEquals compares values as JS === does: primitives by value and
 // everything else by identity.
 func strictEquals(a, b any) bool {
+	a, b = js.Primitive(a), js.Primitive(b)
 	if fa, ok := js.ToNumber(a); ok {
 		fb, ok := js.ToNumber(b)
 		return ok && fa == fb
@@ -71,7 +77,19 @@ func strictEquals(a, b any) bool {
 		}
 		return ra.Pointer() == rb.Pointer()
 	}
-	return ra.Type().Comparable() && a == b
+	return ra.Type().Comparable() && safeEqual(a, b)
+}
+
+// safeEqual is a == b, which is false rather than a panic when a
+// comparable type, such as a struct, holds an uncomparable value in an
+// interface.
+func safeEqual(a, b any) (equal bool) {
+	defer func() {
+		if recover() != nil {
+			equal = false
+		}
+	}()
+	return a == b
 }
 
 // sameValueZero is strictEquals, except that NaN equals NaN, as in
@@ -143,7 +161,9 @@ func objectEntries(v any) (keys []string, values []any) {
 	case reflect.Struct:
 		t := rv.Type()
 		for i := range t.NumField() {
-			if f := t.Field(i); f.IsExported() {
+			// encoding/json leaves out fields tagged json:"-", which are
+			// often secret.
+			if f := t.Field(i); f.IsExported() && f.Tag.Get("json") != "-" {
 				keys = append(keys, fieldName(f))
 				values = append(values, rv.Field(i).Interface())
 			}
@@ -153,9 +173,9 @@ func objectEntries(v any) (keys []string, values []any) {
 }
 
 // fieldName is a struct field's name as a JS key: its json tag name, if it
-// has one.
+// has one. A field tagged json:"-," is named "-", as in encoding/json.
 func fieldName(f reflect.StructField) string {
-	if name, _, _ := strings.Cut(f.Tag.Get("json"), ","); name != "" && name != "-" {
+	if name, _, _ := strings.Cut(f.Tag.Get("json"), ","); name != "" {
 		return name
 	}
 	return f.Name
@@ -245,16 +265,26 @@ func getProperty(obj any, key any) (value any, found bool) {
 // marshalJS encodes v as JSON.stringify would.
 func marshalJS(v any) ([]byte, error) {
 	var buf bytes.Buffer
-	if err := encodeJS(&buf, v); err != nil {
+	if err := encodeJS(&buf, v, 0); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
 }
 
+// maxEncodeDepth is how deeply encodeJS nests. JSON.stringify throws a
+// TypeError on a circular structure, which in Go, where a value can point
+// to itself, would otherwise overflow the stack.
+const maxEncodeDepth = 1000
+
+var errEncodeDepth = errors.New("markdoc: converting a circular or too deeply nested structure to JSON")
+
 // encodeJS writes v as JSON.stringify would. Undefined is written as null,
 // which is what JSON.stringify does inside arrays; objects skip it.
-func encodeJS(buf *bytes.Buffer, v any) error {
-	switch v := v.(type) {
+func encodeJS(buf *bytes.Buffer, v any, depth int) error {
+	if depth > maxEncodeDepth {
+		return errEncodeDepth
+	}
+	switch v := js.Primitive(v).(type) {
 	case nil, UndefinedType:
 		buf.WriteString("null")
 		return nil
@@ -265,17 +295,17 @@ func encodeJS(buf *bytes.Buffer, v any) error {
 		buf.WriteString(strconv.FormatBool(v))
 		return nil
 	case []any:
-		return encodeArray(buf, v)
+		return encodeArray(buf, v, depth)
 	case *OrderedMap:
 		if v == nil {
 			buf.WriteString("null")
 			return nil
 		}
 		keys, values := objectEntries(v)
-		return encodeObject(buf, keys, values)
+		return encodeObject(buf, keys, values, depth)
 	case map[string]any:
 		keys, values := objectEntries(v)
-		return encodeObject(buf, keys, values)
+		return encodeObject(buf, keys, values, depth)
 	case json.Marshaler:
 		b, err := v.MarshalJSON()
 		if err != nil {
@@ -293,7 +323,7 @@ func encodeJS(buf *bytes.Buffer, v any) error {
 		return nil
 	}
 	if items, ok := js.SliceItems(v); ok {
-		return encodeArray(buf, items)
+		return encodeArray(buf, items, depth)
 	}
 	rv := reflect.ValueOf(v)
 	if rv.Kind() == reflect.Pointer && rv.IsNil() {
@@ -303,7 +333,7 @@ func encodeJS(buf *bytes.Buffer, v any) error {
 	if rv.Kind() == reflect.Map || rv.Kind() == reflect.Struct ||
 		(rv.Kind() == reflect.Pointer && rv.Elem().Kind() == reflect.Struct) {
 		keys, values := objectEntries(v)
-		return encodeObject(buf, keys, values)
+		return encodeObject(buf, keys, values, depth)
 	}
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -313,13 +343,13 @@ func encodeJS(buf *bytes.Buffer, v any) error {
 	return nil
 }
 
-func encodeArray(buf *bytes.Buffer, items []any) error {
+func encodeArray(buf *bytes.Buffer, items []any, depth int) error {
 	buf.WriteByte('[')
 	for i, x := range items {
 		if i > 0 {
 			buf.WriteByte(',')
 		}
-		if err := encodeJS(buf, x); err != nil {
+		if err := encodeJS(buf, x, depth+1); err != nil {
 			return err
 		}
 	}
@@ -327,7 +357,7 @@ func encodeArray(buf *bytes.Buffer, items []any) error {
 	return nil
 }
 
-func encodeObject(buf *bytes.Buffer, keys []string, values []any) error {
+func encodeObject(buf *bytes.Buffer, keys []string, values []any, depth int) error {
 	buf.WriteByte('{')
 	first := true
 	for i, k := range keys {
@@ -340,7 +370,7 @@ func encodeObject(buf *bytes.Buffer, keys []string, values []any) error {
 		first = false
 		buf.Write(jsonStringWTF8(k))
 		buf.WriteByte(':')
-		if err := encodeJS(buf, values[i]); err != nil {
+		if err := encodeJS(buf, values[i], depth+1); err != nil {
 			return err
 		}
 	}

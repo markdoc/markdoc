@@ -96,6 +96,7 @@ func validateType(ctx context.Context, t AttributeType, value any, config *Confi
 // hasPrimitiveType checks `value.constructor === type` for the built-in
 // types.
 func hasPrimitiveType(t primitiveType, value any) bool {
+	value = js.Primitive(value)
 	switch t {
 	case TypeString:
 		_, ok := value.(string)
@@ -123,7 +124,7 @@ func hasPrimitiveType(t primitiveType, value any) bool {
 // sameType compares attribute types by identity, as JS === does.
 func sameType(a, b AttributeType) bool {
 	ta, tb := reflect.TypeOf(a), reflect.TypeOf(b)
-	return ta == tb && ta != nil && ta.Comparable() && a == b
+	return ta == tb && ta != nil && ta.Comparable() && safeEqual(a, b)
 }
 
 func isAst(v any) bool {

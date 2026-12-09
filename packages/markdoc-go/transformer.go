@@ -278,7 +278,7 @@ func resolveValue(ctx context.Context, v any, config *Config) (any, error) {
 // it is a TypeError in JS.
 func (v *Variable) Resolve(ctx context.Context, config *Config) (any, error) {
 	if config != nil && config.VariableFunc != nil {
-		return config.VariableFunc(ctx, v.Path), nil
+		return js.Primitive(config.VariableFunc(ctx, v.Path)), nil
 	}
 	var obj any = Undefined
 	if config != nil && config.Variables != nil {
@@ -292,6 +292,7 @@ func (v *Variable) Resolve(ctx context.Context, config *Config) (any, error) {
 			return nil, fmt.Errorf("TypeError: Cannot read properties of null (reading '%s')", js.ToString(key))
 		}
 		obj, _ = getProperty(obj, key)
+		obj = js.Primitive(obj)
 	}
 	return obj, nil
 }
@@ -314,7 +315,8 @@ func (f *Function) Resolve(ctx context.Context, config *Config) (any, error) {
 	if fn.Transform == nil {
 		return Undefined, nil
 	}
-	return fn.Transform(ctx, params.(*OrderedMap), config)
+	out, err := fn.Transform(ctx, params.(*OrderedMap), config)
+	return js.Primitive(out), err
 }
 
 // Resolve returns a copy of the AST with every variable and function

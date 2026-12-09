@@ -26,9 +26,61 @@ func IsUndefined(v any) bool { _, ok := v.(Undefined); return ok }
 // IsNullish reports whether v is null or undefined.
 func IsNullish(v any) bool { return v == nil || IsUndefined(v) }
 
+// Primitive returns v as the JS primitive it stands for when its type is a
+// Go type with a bool, string or number kind, such as `type Status string`
+// or *bool, and v unchanged otherwise. JS has a single type of each, so a
+// named type's values must behave like its underlying type's.
+func Primitive(v any) any {
+	switch v.(type) {
+	case nil, Undefined, string, bool, float64, int, int64:
+		return v
+	}
+	rv := reflect.ValueOf(v)
+	for rv.Kind() == reflect.Pointer {
+		if rv.IsNil() {
+			if k := rv.Type().Elem().Kind(); isPrimitiveKind(k) {
+				return nil
+			}
+			return v
+		}
+		if !isPrimitiveKind(rv.Elem().Kind()) {
+			return v
+		}
+		rv = rv.Elem()
+	}
+	switch rv.Kind() {
+	case reflect.Bool:
+		return rv.Bool()
+	case reflect.String:
+		return rv.String()
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return float64(rv.Int())
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return float64(rv.Uint())
+	case reflect.Float32:
+		// Formatting float32's own shortest digits, as 0.1 rather than
+		// 0.10000000149011612.
+		f, _ := strconv.ParseFloat(strconv.FormatFloat(rv.Float(), 'g', -1, 32), 64)
+		return f
+	case reflect.Float64:
+		return rv.Float()
+	}
+	return v
+}
+
+func isPrimitiveKind(k reflect.Kind) bool {
+	switch k {
+	case reflect.Bool, reflect.String, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64:
+		return true
+	}
+	return false
+}
+
 // Truthy follows JS truthiness.
 func Truthy(v any) bool {
-	switch v := v.(type) {
+	switch v := Primitive(v).(type) {
 	case nil, Undefined:
 		return false
 	case bool:
@@ -51,10 +103,11 @@ func ToNumber(v any) (float64, bool) {
 		return float64(v), true
 	case int64:
 		return float64(v), true
-	case float32:
-		return float64(v), true
-	case int8, int16, int32, uint, uint8, uint16, uint32, uint64:
-		return reflect.ValueOf(v).Convert(reflect.TypeFor[float64]()).Float(), true
+	case string, bool, nil, Undefined:
+		return 0, false
+	}
+	if f, ok := Primitive(v).(float64); ok {
+		return f, true
 	}
 	return 0, false
 }
@@ -106,8 +159,12 @@ func abs(n int) int {
 }
 
 // ToString converts a value to a string as JS String(value) does.
-func ToString(v any) string {
-	switch v := v.(type) {
+func ToString(v any) string { return toString(v, nil) }
+
+// toString is ToString. seen holds the arrays being joined, which an array
+// that contains itself joins as "", as JS's Array.prototype.join does.
+func toString(v any, seen []any) string {
+	switch v := Primitive(v).(type) {
 	case nil:
 		return "null"
 	case Undefined:
@@ -117,10 +174,16 @@ func ToString(v any) string {
 	case bool:
 		return strconv.FormatBool(v)
 	case []any:
+		for _, s := range seen {
+			if sameSlice(s, v) {
+				return ""
+			}
+		}
+		seen = append(seen, v)
 		parts := make([]string, len(v))
 		for i, x := range v {
 			if !IsNullish(x) {
-				parts[i] = ToString(x)
+				parts[i] = toString(x, seen)
 			}
 		}
 		return strings.Join(parts, ",")
@@ -129,9 +192,27 @@ func ToString(v any) string {
 		return FormatNumber(f)
 	}
 	if items, ok := SliceItems(v); ok {
-		return ToString(items)
+		for _, s := range seen {
+			if sameSlice(s, v) {
+				return ""
+			}
+		}
+		parts := make([]string, len(items))
+		for i, x := range items {
+			if !IsNullish(x) {
+				parts[i] = toString(x, append(seen, v))
+			}
+		}
+		return strings.Join(parts, ",")
 	}
 	return "[object Object]"
+}
+
+// sameSlice reports whether a and b are the same non-empty Go slice.
+func sameSlice(a, b any) bool {
+	ra, rb := reflect.ValueOf(a), reflect.ValueOf(b)
+	return ra.Kind() == reflect.Slice && rb.Kind() == reflect.Slice && ra.Type() == rb.Type() &&
+		ra.Len() > 0 && ra.Len() == rb.Len() && ra.Pointer() == rb.Pointer()
 }
 
 // SliceItems returns the elements of any Go slice or array other than []any
