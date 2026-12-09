@@ -586,6 +586,15 @@ func (ic *inlineConverter) node(n gast.Node) {
 			}
 		}
 		if n.HardLineBreak() {
+			// markdown-it's newline rule trims only spaces before a break of
+			// two or more, where goldmark trims tabs too.
+			tail := ic.c.src[n.Segment.Stop:]
+			if i := strings.IndexByte(string(tail), '\n'); i >= 0 {
+				tail = tail[:i]
+			}
+			if t := strings.TrimRight(string(tail), " "); strings.Trim(t, " \t") == "" {
+				ic.addText(t)
+			}
 			ic.push(&mdToken{Type: "hardbreak", Tag: "br"})
 		} else if n.SoftLineBreak() {
 			ic.push(&mdToken{Type: "softbreak", Tag: "br"})
