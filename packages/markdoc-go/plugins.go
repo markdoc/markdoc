@@ -575,7 +575,8 @@ func (p *codeSpanParser) Parse(parent gast.Node, block text.Reader, _ parser.Con
 // codeSpanContent applies markdown-it's normalization of code span content.
 func codeSpanContent(s string) string {
 	s = strings.ReplaceAll(s, "\n", " ")
-	if len(s) >= 3 && s[0] == ' ' && s[len(s)-1] == ' ' {
+	// As CommonMark says, content of only spaces keeps them all.
+	if len(s) >= 3 && s[0] == ' ' && s[len(s)-1] == ' ' && strings.Trim(s, " ") != "" {
 		return s[1 : len(s)-1]
 	}
 	return s
