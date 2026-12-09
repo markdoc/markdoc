@@ -6,6 +6,8 @@ package markdoc
 // the punycode they recode hostnames with.
 
 import (
+	"markdoc.dev/markdoc/internal/js"
+
 	"fmt"
 	"regexp"
 	"strconv"
@@ -97,7 +99,7 @@ var goodDataRe = regexp.MustCompile(`^data:image/(gif|png|jpeg|webp);`)
 // validateLink mirrors markdown-it's validateLink, which rejects
 // javascript:, vbscript:, file: and most data: URLs.
 func validateLink(url string) bool {
-	s := strings.ToLower(strings.TrimSpace(url))
+	s := js.ToLowerCase(js.Trim(url))
 	if badProtoRe.MatchString(s) {
 		return goodDataRe.MatchString(s)
 	}

@@ -181,3 +181,12 @@ func TestRenderContext(t *testing.T) {
 		}
 	}
 }
+
+// Attribute names are lowercased as JS's toLowerCase does, with full case
+// mappings, so that İ doesn't become a plain i.
+func TestAttributeNameCase(t *testing.T) {
+	tag := markdoc.NewTag("div", attrs("İd", "x", "ΣΑΣ", "y", "aΣ.", "z", "Σ", "w"), []any{"t"})
+	if got, want := render(t, tag), `<div i̇d="x" σας="y" aς.="z" σ="w">t</div>`; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

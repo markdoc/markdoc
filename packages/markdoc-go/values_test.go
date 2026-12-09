@@ -106,3 +106,17 @@ func TestNilNode(t *testing.T) {
 		t.Error("Resolve: no error")
 	}
 }
+
+// validateLink trims and lowercases as JS does before checking a URL.
+func TestValidateLinkJS(t *testing.T) {
+	for url, want := range map[string]bool{
+		"\ufeffjavascript:x": false, // JS's trim removes U+FEFF.
+		"javascr\u0130pt:x":  true,  // JS lowercases İ to i and U+0307.
+		" JavaScript:x":      false,
+		"data:image/png;x":   true,
+	} {
+		if got := validateLink(url); got != want {
+			t.Errorf("validateLink(%q) = %v, want %v", url, got, want)
+		}
+	}
+}
