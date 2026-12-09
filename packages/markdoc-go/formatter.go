@@ -2,10 +2,11 @@ package markdoc
 
 // A port of packages/markdoc/src/formatter.ts. The JS generators yield
 // strings, except that table rows are yielded as arrays of cell strings, so
-// each piece here is a string or a []string.
+// each piece here is a string or a row.
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -59,35 +60,91 @@ func Format(v any, opts *FormatOptions) string {
 }
 
 func format(v any, o formatOptions) string {
-	return strings.TrimLeftFunc(joinPieces(formatValue(v, o)), js.IsWhitespace)
+	var b pieces
+	formatValue(&b, v, o)
+	return strings.TrimLeftFunc(b.take(0), js.IsWhitespace)
 }
 
-// pieceString converts a piece to a string as JS string concatenation does.
-func pieceString(p any) string {
-	if row, ok := p.([]string); ok {
-		return strings.Join(row, ",")
+// A piece is a string the JS formatter yields, or a table row, which it
+// yields as an array of cells.
+type piece struct {
+	s     string
+	row   []string
+	isRow bool
+}
+
+// String converts a piece to a string as JS string concatenation does.
+func (p piece) String() string {
+	if p.isRow {
+		return strings.Join(p.row, ",")
 	}
-	return p.(string)
+	return p.s
 }
 
-func joinPieces(pieces []any) string {
-	var b strings.Builder
-	for _, p := range pieces {
-		b.WriteString(pieceString(p))
+// pieces collects what a format yields in one buffer. Each formatting
+// function appends its node's pieces, and one that post-processes its
+// children's pieces works on those appended since a mark, so that pieces
+// aren't copied up through every ancestor.
+type pieces struct{ list []piece }
+
+func (b *pieces) add(ss ...string) {
+	for _, s := range ss {
+		b.list = append(b.list, piece{s: s})
 	}
-	return b.String()
 }
 
-func formatChildren(n *Node, o formatOptions) []any {
-	var out []any
+func (b *pieces) addRow(row []string) {
+	b.list = append(b.list, piece{row: row, isRow: true})
+}
+
+func (b *pieces) mark() int { return len(b.list) }
+
+// take removes the pieces since mark m and returns them joined.
+func (b *pieces) take(m int) string {
+	var s string
+	switch len(b.list) - m {
+	case 0:
+	case 1:
+		s = b.list[m].String()
+	default:
+		var sb strings.Builder
+		for _, p := range b.list[m:] {
+			if p.isRow {
+				sb.WriteString(p.String())
+			} else {
+				sb.WriteString(p.s)
+			}
+		}
+		s = sb.String()
+	}
+	clear(b.list[m:])
+	b.list = b.list[:m]
+	return s
+}
+
+// trimStart drops the leading pieces since mark m that are only whitespace
+// and trims the start of the first one that isn't.
+func (b *pieces) trimStart(m int) {
+	for i := m; i < len(b.list); i++ {
+		if s := strings.TrimLeftFunc(b.list[i].String(), js.IsWhitespace); s != "" {
+			b.list[m] = piece{s: s}
+			n := copy(b.list[m+1:], b.list[i+1:])
+			clear(b.list[m+1+n:])
+			b.list = b.list[:m+1+n]
+			return
+		}
+	}
+	clear(b.list[m:])
+	b.list = b.list[:m]
+}
+
+// inline replaces the pieces since mark m with their trimmed join.
+func (b *pieces) inline(m int) { b.add(js.Trim(b.take(m))) }
+
+func formatChildren(b *pieces, n *Node, o formatOptions) {
 	for _, child := range n.Children {
-		out = append(out, formatValue(child, o)...)
+		formatValue(b, child, o)
 	}
-	return out
-}
-
-func formatInline(pieces []any) []any {
-	return []any{js.Trim(joinPieces(pieces))}
 }
 
 func formatTableRow(items []string) string {
@@ -189,18 +246,18 @@ func formatAttributes(n *Node) []string {
 	return out
 }
 
-func formatAnnotations(n *Node) []any {
+func formatAnnotations(b *pieces, n *Node) {
 	if len(n.Annotations) == 0 {
-		return nil
+		return
 	}
 	parts := make([]string, len(n.Annotations))
 	for i, a := range n.Annotations {
 		parts[i], _ = formatAnnotationValue(a)
 	}
-	return []any{tagOpen + fmtSpace, strings.Join(parts, fmtSpace), fmtSpace + tagClose}
+	b.add(tagOpen+fmtSpace, strings.Join(parts, fmtSpace), fmtSpace+tagClose)
 }
 
-func formatVariable(v *Variable) []any {
+func formatVariable(out *pieces, v *Variable) {
 	var b strings.Builder
 	for i, p := range v.Path {
 		s, isString := p.(string)
@@ -215,27 +272,16 @@ func formatVariable(v *Variable) []any {
 			b.WriteString(`["` + s + `"]`)
 		}
 	}
-	return []any{"$", b.String()}
+	out.add("$", b.String())
 }
 
-func formatFunction(f *Function) []any {
+func formatFunction(b *pieces, f *Function) {
 	_, values := objectEntries(f.Parameters)
 	parts := make([]string, len(values))
 	for i, v := range values {
 		parts[i], _ = formatScalar(v)
 	}
-	return []any{f.Name, "(", strings.Join(parts, fmtSep), ")"}
-}
-
-// trimStart drops leading pieces that are only whitespace and trims the
-// start of the first one that isn't.
-func trimStart(pieces []any) []any {
-	for i, p := range pieces {
-		if s := strings.TrimLeftFunc(pieceString(p), js.IsWhitespace); s != "" {
-			return append([]any{s}, pieces[i+1:]...)
-		}
-	}
-	return nil
+	b.add(f.Name, "(", strings.Join(parts, fmtSep), ")")
 }
 
 func escapeNBSP(s string) string { return strings.ReplaceAll(s, "\u00a0", "&nbsp;") }
@@ -277,85 +323,89 @@ func escapeBlockStart(s string) string {
 
 var wrappingTypes = map[string]bool{"strong": true, "em": true, "s": true}
 
-func formatNode(n *Node, o formatOptions) []any {
+func formatNode(b *pieces, n *Node, o formatOptions) {
 	no := o
 	no.parent = n
 	indent := strings.Repeat(fmtSpace, no.indent)
-	var out []any
-	yield := func(pieces ...any) { out = append(out, pieces...) }
 
 	switch n.Type {
 	case "document":
 		if fm, ok := n.Attributes.Get("frontmatter").(string); ok && fm != "" {
-			yield("---" + fmtNL + fm + fmtNL + "---" + fmtNL + fmtNL)
+			b.add("---" + fmtNL + fm + fmtNL + "---" + fmtNL + fmtNL)
 		}
-		yield(trimStart(formatChildren(n, no))...)
+		m := b.mark()
+		formatChildren(b, n, no)
+		b.trimStart(m)
 	case "heading":
 		level := 1
 		if f, ok := js.ToNumber(n.Attributes.Get("level")); ok && f != 0 {
 			level = int(f)
 		}
-		yield(fmtNL, indent, strings.Repeat("#", max(level, 0)), fmtSpace)
-		yield(trimStart(formatChildren(n, no))...)
-		yield(formatAnnotations(n)...)
-		yield(fmtNL)
+		b.add(fmtNL, indent, strings.Repeat("#", max(level, 0)), fmtSpace)
+		m := b.mark()
+		formatChildren(b, n, no)
+		b.trimStart(m)
+		formatAnnotations(b, n)
+		b.add(fmtNL)
 	case "paragraph":
-		yield(fmtNL)
-		yield(formatChildren(n, no)...)
-		yield(formatAnnotations(n)...)
-		yield(fmtNL)
+		b.add(fmtNL)
+		formatChildren(b, n, no)
+		formatAnnotations(b, n)
+		b.add(fmtNL)
 	case "inline":
-		yield(indent)
-		yield(formatChildren(n, no)...)
+		b.add(indent)
+		formatChildren(b, n, no)
 	case "image":
-		yield("!", "[")
-		yield(formatValue(attributeOrUndefined(n, "alt"), no)...)
-		yield("]", "(")
+		b.add("!", "[")
+		formatValue(b, attributeOrUndefined(n, "alt"), no)
+		b.add("]", "(")
 		if src, ok := n.Attributes.Get("src").(string); ok {
-			yield(escapeChars(src, "()"))
+			b.add(escapeChars(src, "()"))
 		} else {
-			yield(formatValue(attributeOrUndefined(n, "src"), no)...)
+			formatValue(b, attributeOrUndefined(n, "src"), no)
 		}
 		if title := n.Attributes.Get("title"); js.Truthy(title) {
-			yield(fmtSpace + `"` + js.ToString(title) + `"`)
+			b.add(fmtSpace + `"` + js.ToString(title) + `"`)
 		}
-		yield(")")
+		b.add(")")
 	case "link":
-		children := joinPieces(formatChildren(n, no))
+		m := b.mark()
+		formatChildren(b, n, no)
+		children := b.take(m)
 		href := n.Attributes.Get("href")
 		title := n.Attributes.Get("title")
 
 		// https://spec.commonmark.org/0.31.2/#autolinks
 		if h, ok := href.(string); ok && children == h && !js.Truthy(title) {
-			yield("<" + h + ">")
+			b.add("<" + h + ">")
 			break
 		}
 
-		yield("[", children, "]", "(")
+		b.add("[", children, "]", "(")
 		if h, ok := href.(string); ok {
-			yield(escapeChars(h, "()"))
+			b.add(escapeChars(h, "()"))
 		} else {
-			yield(formatValue(attributeOrUndefined(n, "href"), no)...)
+			formatValue(b, attributeOrUndefined(n, "href"), no)
 		}
 		if js.Truthy(title) {
-			yield(fmtSpace + `"` + js.ToString(title) + `"`)
+			b.add(fmtSpace + `"` + js.ToString(title) + `"`)
 		}
-		yield(")")
+		b.add(")")
 	case "text":
 		content := n.Attributes.Get("content")
 		if isAst(content) {
-			yield(tagOpen + fmtSpace)
-			yield(formatValue(content, no)...)
-			yield(fmtSpace + tagClose)
+			b.add(tagOpen + fmtSpace)
+			formatValue(b, content, no)
+			b.add(fmtSpace + tagClose)
 			break
 		}
 		s := js.ToString(content)
 		if o.parent != nil && wrappingTypes[o.parent.Type] {
 			// Escape **strong**, _em_, and ~~s~~
-			yield(escapeChars(s, "*_~"))
+			b.add(escapeChars(s, "*_~"))
 		} else {
 			// Escape > blockquote, * list item, and heading
-			yield(escapeBlockStart(s))
+			b.add(escapeBlockStart(s))
 		}
 	case "blockquote":
 		prefix := fmtNL + indent + ">" + fmtSpace
@@ -363,13 +413,15 @@ func formatNode(n *Node, o formatOptions) []any {
 		for i, child := range n.Children {
 			co := no
 			co.indent = 0
-			inner[i] = js.Trim(format(child, co))
+			m := b.mark()
+			formatValue(b, child, co)
+			inner[i] = js.Trim(strings.TrimLeftFunc(b.take(m), js.IsWhitespace))
 		}
-		yield(prefix + strings.ReplaceAll(strings.Join(inner, fmtNL+fmtNL), fmtNL, prefix) + fmtNL)
+		b.add(prefix + strings.ReplaceAll(strings.Join(inner, fmtNL+fmtNL), fmtNL, prefix) + fmtNL)
 	case "hr":
-		yield(fmtNL, indent, "---", fmtNL)
+		b.add(fmtNL, indent, "---", fmtNL)
 	case "fence":
-		yield(fmtNL, indent)
+		b.add(fmtNL, indent)
 		content := js.ToString(n.Attributes.Get("content"))
 		longest := 0
 		for i := 0; i < len(content); {
@@ -390,22 +442,22 @@ func formatNode(n *Node, o formatOptions) []any {
 		if longest > 0 {
 			boundary = strings.Repeat("`", longest+1)
 		}
-		yield(boundary)
+		b.add(boundary)
 		if language := n.Attributes.Get("language"); js.Truthy(language) {
-			yield(js.ToString(language))
+			b.add(js.ToString(language))
 		}
 		if len(n.Annotations) > 0 {
-			yield(fmtSpace)
+			b.add(fmtSpace)
 		}
-		yield(formatAnnotations(n)...)
-		yield(fmtNL, indent, strings.ReplaceAll(content, fmtNL, fmtNL+indent))
+		formatAnnotations(b, n)
+		b.add(fmtNL, indent, strings.ReplaceAll(content, fmtNL, fmtNL+indent))
 		if !strings.HasSuffix(content, fmtNL) {
-			yield(fmtNL)
+			b.add(fmtNL)
 		}
-		yield(boundary, fmtNL)
+		b.add(boundary, fmtNL)
 	case "tag":
 		if !n.Inline {
-			yield(fmtNL, indent)
+			b.add(fmtNL, indent)
 		}
 		open := tagOpen + fmtSpace
 		tag := append([]string{open + n.Tag}, formatAttributes(n)...)
@@ -426,22 +478,22 @@ func formatNode(n *Node, o formatOptions) []any {
 		if len(n.Children) > 0 {
 			closing = ""
 		}
-		yield(opening + fmtSpace + closing + tagClose)
+		b.add(opening + fmtSpace + closing + tagClose)
 
 		if len(n.Children) > 0 {
 			co := no
 			if no.AllowIndentation {
 				co = increment(no, 2)
 			}
-			yield(formatChildren(n, co)...)
+			formatChildren(b, n, co)
 			if !n.Inline {
-				yield(indent)
+				b.add(indent)
 			}
 			// {% /tag %}
-			yield(tagOpen + fmtSpace + "/" + n.Tag + fmtSpace + tagClose)
+			b.add(tagOpen + fmtSpace + "/" + n.Tag + fmtSpace + tagClose)
 		}
 		if !n.Inline {
-			yield(fmtNL)
+			b.add(fmtNL)
 		}
 	case "list":
 		isLoose := false
@@ -455,69 +507,83 @@ func formatNode(n *Node, o formatOptions) []any {
 
 		for i, item := range n.Children {
 			prefix := listPrefix(n, i, o)
-			d := format(item, increment(no, utf16Len([]rune(prefix))+1))
+			m := b.mark()
+			formatValue(b, item, increment(no, utf16Len([]rune(prefix))+1))
+			d := strings.TrimLeftFunc(b.take(m), js.IsWhitespace)
 			if !isLoose || i == len(n.Children)-1 {
 				d = js.Trim(d)
 			}
-			yield(fmtNL + indent + prefix + " " + d)
+			b.add(fmtNL + indent + prefix + " " + d)
 		}
-		yield(fmtNL)
+		b.add(fmtNL)
 	case "item":
 		for i, child := range n.Children {
-			yield(formatValue(child, no)...)
+			formatValue(b, child, no)
 			if i == 0 {
-				yield(formatAnnotations(n)...)
+				formatAnnotations(b, n)
 			}
 		}
 	case "strong":
 		marker := markerOr(n, "**")
-		yield(marker)
-		yield(formatInline(formatChildren(n, no))...)
-		yield(marker)
+		b.add(marker)
+		m := b.mark()
+		formatChildren(b, n, no)
+		b.inline(m)
+		b.add(marker)
 	case "em":
 		marker := markerOr(n, "*")
-		yield(marker)
-		yield(formatInline(formatChildren(n, no))...)
-		yield(marker)
+		b.add(marker)
+		m := b.mark()
+		formatChildren(b, n, no)
+		b.inline(m)
+		b.add(marker)
 	case "code":
-		yield("`")
-		yield(formatInline(formatValue(attributeOrUndefined(n, "content"), no))...)
-		yield("`")
+		b.add("`")
+		m := b.mark()
+		formatValue(b, attributeOrUndefined(n, "content"), no)
+		b.inline(m)
+		b.add("`")
 	case "s":
-		yield("~~")
-		yield(formatInline(formatChildren(n, no))...)
-		yield("~~")
+		b.add("~~")
+		m := b.mark()
+		formatChildren(b, n, no)
+		b.inline(m)
+		b.add("~~")
 	case "hardbreak":
-		yield(`\`+fmtNL, indent)
+		b.add(`\`+fmtNL, indent)
 	case "softbreak":
-		yield(fmtNL, indent)
+		b.add(fmtNL, indent)
 	case "table":
-		yield(formatTable(n, o, no, indent)...)
+		formatTable(b, n, o, no, indent)
 	case "thead":
-		children := formatChildren(n, no)
-		if len(children) > 0 {
-			yield(children[0])
+		m := b.mark()
+		formatChildren(b, n, no)
+		if len(b.list) > m {
+			first := b.list[m]
+			clear(b.list[m+1:])
+			b.list = append(b.list[:m], first)
 		} else {
-			yield([]string{})
+			b.addRow([]string{})
 		}
 	case "tr":
-		var cells []string
-		for _, p := range formatChildren(n, no) {
-			cells = append(cells, pieceString(p))
+		m := b.mark()
+		formatChildren(b, n, no)
+		cells := make([]string, len(b.list)-m)
+		for i, p := range b.list[m:] {
+			cells[i] = p.String()
 		}
-		if cells == nil {
-			cells = []string{}
-		}
-		yield(cells)
+		b.take(m)
+		b.addRow(cells)
 	case "td", "th":
-		pieces := append(formatChildren(n, no), formatAnnotations(n)...)
-		yield(js.Trim(joinPieces(pieces)))
+		m := b.mark()
+		formatChildren(b, n, no)
+		formatAnnotations(b, n)
+		b.inline(m)
 	case "tbody":
-		yield(formatChildren(n, no)...)
+		formatChildren(b, n, no)
 	case "comment":
-		yield("<!-- " + js.ToString(n.Attributes.Get("content")) + " -->\n")
+		b.add("<!-- " + js.ToString(n.Attributes.Get("content")) + " -->\n")
 	}
-	return out
 }
 
 func markerOr(n *Node, fallback string) string {
@@ -568,35 +634,38 @@ func parseInt(s string) float64 {
 	return sign * f
 }
 
-func formatTable(n *Node, o, no formatOptions, indent string) []any {
-	var out []any
-	table := formatChildren(n, increment(no, 2))
+func formatTable(b *pieces, n *Node, o, no formatOptions, indent string) {
+	m := b.mark()
+	formatChildren(b, n, increment(no, 2))
+	table := slices.Clone(b.list[m:])
+	b.take(m)
 
 	if o.parent != nil && o.parent.Type == "tag" && o.parent.Tag == "table" {
 		for i, row := range table {
 			// format tags like "if" in the middle of a table list
-			if s, ok := row.(string); ok {
-				if js.Trim(s) != "" {
-					out = append(out, fmtNL, s)
+			if !row.isRow {
+				if js.Trim(row.s) != "" {
+					b.add(fmtNL, row.s)
 				}
 				continue
 			}
 			if i != 0 {
-				out = append(out, fmtNL, indent+"---")
+				b.add(fmtNL, indent+"---")
 			}
-			for _, d := range row.([]string) {
-				out = append(out, fmtNL+indent+fmtUL+" "+d)
+			for _, d := range row.row {
+				b.add(fmtNL + indent + fmtUL + " " + d)
 			}
 		}
-		return append(out, fmtNL)
+		b.add(fmtNL)
+		return
 	}
 
 	rows := make([][]string, len(table))
 	var widths []int
 	for r, p := range table {
-		row, ok := p.([]string)
-		if !ok {
-			row = strings.Split(p.(string), "")
+		row := p.row
+		if !p.isRow {
+			row = strings.Split(p.s, "")
 		}
 		rows[r] = row
 		for i, cell := range row {
@@ -609,7 +678,7 @@ func formatTable(n *Node, o, no formatOptions, indent string) []any {
 		}
 	}
 	if len(rows) == 0 {
-		return nil
+		return
 	}
 	pad := func(row []string) []string {
 		out := make([]string, len(row))
@@ -623,51 +692,53 @@ func formatTable(n *Node, o, no formatOptions, indent string) []any {
 	for i := range head {
 		separator[i] = strings.Repeat("-", widths[i])
 	}
-	out = append(out, fmtNL, formatTableRow(pad(head)), fmtNL, formatTableRow(separator), fmtNL)
+	b.add(fmtNL, formatTableRow(pad(head)), fmtNL, formatTableRow(separator), fmtNL)
 	for _, row := range rows[1:] {
-		out = append(out, formatTableRow(pad(row)), fmtNL)
+		b.add(formatTableRow(pad(row)), fmtNL)
 	}
-	return out
 }
 
-func formatValue(v any, o formatOptions) []any {
+func formatValue(b *pieces, v any, o formatOptions) {
 	switch v := v.(type) {
 	case nil, UndefinedType:
-		return nil
+		return
 	case string:
-		return []any{v}
+		b.add(v)
+		return
 	case bool:
-		return []any{strconv.FormatBool(v)}
+		b.add(strconv.FormatBool(v))
+		return
 	case []any:
-		var out []any
 		for _, x := range v {
-			out = append(out, formatValue(x, o)...)
+			formatValue(b, x, o)
 		}
-		return out
+		return
 	case []*Node:
-		var out []any
 		for _, x := range v {
-			out = append(out, formatValue(x, o)...)
+			formatValue(b, x, o)
 		}
-		return out
+		return
 	case *Function:
 		if o.markdown {
 			markdownErrorf("Cannot render an unresolved Function as Markdown")
 		}
-		return formatFunction(v)
+		formatFunction(b, v)
+		return
 	case *Node:
 		if o.markdown {
-			return formatMarkdownNode(v, o)
+			formatMarkdownNode(b, v, o)
+		} else {
+			formatNode(b, v, o)
 		}
-		return formatNode(v, o)
+		return
 	case *Variable:
 		if o.markdown {
 			markdownErrorf("Cannot render an unresolved Variable as Markdown")
 		}
-		return formatVariable(v)
+		formatVariable(b, v)
+		return
 	}
 	if f, ok := js.ToNumber(v); ok {
-		return []any{js.FormatNumber(f)}
+		b.add(js.FormatNumber(f))
 	}
-	return nil
 }

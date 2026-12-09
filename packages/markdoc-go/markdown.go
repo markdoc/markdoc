@@ -264,14 +264,16 @@ func formatCodeSpan(content string, o formatOptions) string {
 	return delimiter + pad + content + pad + delimiter
 }
 
-func formatMarkdownCell(cell *Node, o formatOptions) string {
+func formatMarkdownCell(b *pieces, cell *Node, o formatOptions) string {
 	o.indent, o.singleLine, o.tableCell = 0, true, true
-	return js.Trim(collapseNewlines(joinPieces(formatChildren(cell, o))))
+	m := b.mark()
+	formatChildren(b, cell, o)
+	return js.Trim(collapseNewlines(b.take(m)))
 }
 
 var alignments = map[string]string{"left": ":---", "center": ":---:", "right": "---:"}
 
-func formatMarkdownTable(n *Node, o formatOptions) []any {
+func formatMarkdownTable(b *pieces, n *Node, o formatOptions) {
 	indent := strings.Repeat(fmtSpace, o.indent)
 	rows := func(typ string) []*Node {
 		var out []*Node
@@ -296,7 +298,7 @@ func formatMarkdownTable(n *Node, o formatOptions) []any {
 		}
 	}
 	if columns == 0 {
-		return nil
+		return
 	}
 
 	cell := func(row *Node, i int) *Node {
@@ -315,7 +317,7 @@ func formatMarkdownTable(n *Node, o formatOptions) []any {
 	cells := func(row *Node) string {
 		return line(func(i int) string {
 			if c := cell(row, i); c != nil {
-				return formatMarkdownCell(c, o)
+				return formatMarkdownCell(b, c, o)
 			}
 			return ""
 		})
@@ -337,11 +339,11 @@ func formatMarkdownTable(n *Node, o formatOptions) []any {
 		return "---"
 	})
 
-	out := []any{fmtNL, cells(headRow), alignment}
+	head := cells(headRow)
+	b.add(fmtNL, head, alignment)
 	for _, row := range bodyRows {
-		out = append(out, cells(row))
+		b.add(cells(row))
 	}
-	return out
 }
 
 // escapeClosingSequence escapes a trailing run of # after whitespace,
@@ -354,7 +356,7 @@ func escapeClosingSequence(s string) string {
 	return s
 }
 
-func formatMarkdownNode(n *Node, o formatOptions) []any {
+func formatMarkdownNode(b *pieces, n *Node, o formatOptions) {
 	no := o
 	no.parent = n
 	indent := strings.Repeat(fmtSpace, no.indent)
@@ -374,86 +376,94 @@ func formatMarkdownNode(n *Node, o formatOptions) []any {
 		return ""
 	}
 
-	var out []any
-	yield := func(pieces ...any) { out = append(out, pieces...) }
 	switch n.Type {
 	case "heading":
 		so := no
 		so.singleLine = true
-		content := strings.TrimRightFunc(joinPieces(trimStart(formatChildren(n, so))), js.IsWhitespace)
+		m := b.mark()
+		formatChildren(b, n, so)
+		b.trimStart(m)
+		content := strings.TrimRightFunc(b.take(m), js.IsWhitespace)
 		content = escapeClosingSequence(content)
 		level := 1
 		if f, ok := js.ToNumber(n.Attributes.Get("level")); ok && f != 0 {
 			level = int(f)
 		}
-		yield(fmtNL, indent, strings.Repeat("#", max(level, 0)))
+		b.add(fmtNL, indent, strings.Repeat("#", max(level, 0)))
 		if content != "" {
-			yield(fmtSpace + content)
+			b.add(fmtSpace + content)
 		}
-		yield(fmtNL)
+		b.add(fmtNL)
 	case "paragraph":
-		if content := joinPieces(formatChildren(n, no)); js.Trim(content) != "" {
-			yield(fmtNL + content + fmtNL)
+		m := b.mark()
+		formatChildren(b, n, no)
+		if content := b.take(m); js.Trim(content) != "" {
+			b.add(fmtNL + content + fmtNL)
 		}
 	case "inline":
-		yield(indent)
-		yield(trimStart(formatChildren(n, no))...)
+		b.add(indent)
+		m := b.mark()
+		formatChildren(b, n, no)
+		b.trimStart(m)
 	case "text":
-		yield(escapeMarkdownText(str("content"), no))
+		b.add(escapeMarkdownText(str("content"), no))
 	case "strong", "em", "s":
 		marker := "~~"
 		if n.Type != "s" {
 			marker = markerOr(n, map[string]string{"strong": "**", "em": "*"}[n.Type])
 		}
-		inner := joinPieces(formatChildren(n, no))
+		m := b.mark()
+		formatChildren(b, n, no)
+		inner := b.take(m)
 		content := js.Trim(inner)
 		if content == "" {
-			yield(inner)
+			b.add(inner)
 			break
 		}
 		// Emphasis cannot begin or end with whitespace, so move it outside
 		start := len(inner) - len(strings.TrimLeftFunc(inner, js.IsWhitespace))
-		yield(inner[:start], marker+content+marker, inner[start+len(content):])
+		b.add(inner[:start], marker+content+marker, inner[start+len(content):])
 	case "code":
-		yield(formatCodeSpan(str("content"), no))
+		b.add(formatCodeSpan(str("content"), no))
 	case "link":
-		text := joinPieces(formatChildren(n, no))
+		m := b.mark()
+		formatChildren(b, n, no)
+		text := b.take(m)
 		href := str("href")
 		title := formatTitle(n.Attributes.Get("title"))
 		if title == "" && text == href && isAutolink(href) {
-			yield("<" + href + ">")
+			b.add("<" + href + ">")
 			break
 		}
-		yield("[" + text + "](" + formatDestination(href) + title + ")")
+		b.add("[" + text + "](" + formatDestination(href) + title + ")")
 	case "image":
 		ao := no
 		ao.singleLine = true
 		alt := escapeMarkdownText(str("alt"), ao)
-		yield("![" + alt + "](" + formatDestination(str("src")) + formatTitle(n.Attributes.Get("title")) + ")")
+		b.add("![" + alt + "](" + formatDestination(str("src")) + formatTitle(n.Attributes.Get("title")) + ")")
 	case "fence":
 		// /[`\s]+/ becomes a space, and the result is trimmed
 		language := strings.Join(strings.FieldsFunc(str("language"), func(r rune) bool { return r == '`' || js.IsWhitespace(r) }), fmtSpace)
-		yield(formatNode(NewNode("fence", attrsOf("content", str("content"), "language", language), nil, ""), no)...)
+		formatNode(b, NewNode("fence", attrsOf("content", str("content"), "language", language), nil, ""), no)
 	case "table":
-		yield(formatMarkdownTable(n, no)...)
+		formatMarkdownTable(b, n, no)
 	case "hardbreak":
 		if no.singleLine {
-			yield(fmtSpace)
+			b.add(fmtSpace)
 		} else {
-			yield(`\` + fmtNL + indent)
+			b.add(`\` + fmtNL + indent)
 		}
 	case "softbreak":
 		if no.singleLine {
-			yield(fmtSpace)
+			b.add(fmtSpace)
 		} else {
-			yield(fmtNL + indent)
+			b.add(fmtNL + indent)
 		}
 	case "document", "blockquote", "list", "item", "hr":
-		yield(formatNode(n, o)...)
+		formatNode(b, n, o)
 	default:
 		markdownErrorf("Cannot render a %q node as Markdown", n.Type)
 	}
-	return out
 }
 
 // autolinkSchemeRe matches the scheme of /^[A-Za-z][A-Za-z0-9+.-]{1,31}:
