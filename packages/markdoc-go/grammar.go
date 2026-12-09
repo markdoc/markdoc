@@ -44,19 +44,59 @@ type grammar struct {
 	pos      int
 	silent   int
 	failPos  int
-	expected []string
+	expected []expectation
+	// buf holds the first expectations, which usually suffice.
+	buf [8]expectation
+}
+
+// An expectation is what pegjs reports a rule expected at the furthest
+// failure: a literal, which the message quotes, or a description. They are
+// formatted only for an error, as most are never reported.
+type expectation struct {
+	text    string
+	literal bool
+}
+
+func (e expectation) String() string {
+	if e.literal {
+		return `"` + literalEscape(e.text) + `"`
+	}
+	return e.text
 }
 
 func parseTagContent(content string) (*tagResult, error) {
-	g := &grammar{in: utf16.Encode([]rune(content))}
+	g := &grammar{in: encodeUTF16(content)}
+	g.expected = g.buf[:0]
 	result, ok := g.top()
 	if ok && g.pos == len(g.in) {
 		return result, nil
 	}
 	if ok && g.pos < len(g.in) {
-		g.expectAlways("end of input")
+		g.expectAlways(expectation{text: "end of input"})
 	}
 	return nil, g.error()
+}
+
+// encodeUTF16 returns utf16.Encode([]rune(s)) without the intermediate
+// []rune: invalid bytes become U+FFFD, as converting to []rune does.
+func encodeUTF16(s string) []uint16 {
+	out := make([]uint16, 0, len(s))
+	for i := 0; i < len(s); {
+		if c := s[i]; c < utf8.RuneSelf {
+			out = append(out, uint16(c))
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r >= 0x10000 {
+			r1, r2 := utf16.EncodeRune(r)
+			out = append(out, uint16(r1), uint16(r2))
+		} else {
+			out = append(out, uint16(r))
+		}
+		i += size
+	}
+	return out
 }
 
 func (g *grammar) error() *syntaxError {
@@ -97,8 +137,11 @@ func utf16Len(rs []rune) int {
 	return n
 }
 
-func describeExpected(expected []string) string {
-	d := append([]string(nil), expected...)
+func describeExpected(expected []expectation) string {
+	d := make([]string, len(expected))
+	for i, e := range expected {
+		d[i] = e.String()
+	}
 	sort.Strings(d)
 	j := 0
 	for i := range d {
@@ -158,33 +201,35 @@ func literalEscapeTail(b *strings.Builder, s string) string {
 // rule$expects does before every attempt to match a literal or named rule.
 func (g *grammar) expect(description string) {
 	if g.silent == 0 {
-		g.expectAlways(description)
+		g.expectAlways(expectation{text: description})
 	}
 }
 
-func (g *grammar) expectAlways(description string) {
+func (g *grammar) expectAlways(e expectation) {
 	if g.pos < g.failPos {
 		return
 	}
 	if g.pos > g.failPos {
 		g.failPos = g.pos
-		g.expected = nil
+		g.expected = g.expected[:0]
 	}
-	g.expected = append(g.expected, description)
+	g.expected = append(g.expected, e)
 }
 
+// literal matches s, which must be ASCII, as every literal in the grammar is.
 func (g *grammar) literal(s string) bool {
-	g.expect(`"` + literalEscape(s) + `"`)
-	rs := utf16.Encode([]rune(s))
-	if g.pos+len(rs) > len(g.in) {
+	if g.silent == 0 {
+		g.expectAlways(expectation{text: s, literal: true})
+	}
+	if g.pos+len(s) > len(g.in) {
 		return false
 	}
-	for i, r := range rs {
-		if g.in[g.pos+i] != r {
+	for i := 0; i < len(s); i++ {
+		if g.in[g.pos+i] != uint16(s[i]) {
 			return false
 		}
 	}
-	g.pos += len(rs)
+	g.pos += len(s)
 	return true
 }
 
