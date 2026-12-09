@@ -627,30 +627,74 @@ func (linkReferenceTransformer) Transform(node *gast.Paragraph, reader text.Read
 			return
 		}
 	}
-	if invalidFirstReference(reader.Source(), lines) {
+	parent := node.Parent()
+	prev := node.PreviousSibling()
+	original := append([]text.Segment(nil), lines.Sliced(0, lines.Len())...)
+	collected := &referenceCollector{Context: pc}
+	parser.LinkReferenceParagraphTransformer.Transform(node, reader, collected)
+
+	// goldmark inserts a definition node before the paragraph for each
+	// reference it parses, in order.
+	defs := make([]gast.Node, 0, len(collected.refs))
+	d := parent.FirstChild()
+	if prev != nil {
+		d = prev.NextSibling()
+	}
+	for ; d != nil && len(defs) < len(collected.refs); d = d.NextSibling() {
+		if _, ok := d.(*gast.LinkReferenceDefinition); ok {
+			defs = append(defs, d)
+		}
+	}
+
+	// markdown-it's reference rule fails at the first definition whose
+	// destination validateLink refuses, and that line and the rest of the
+	// paragraph stay paragraph text.
+	keep, offset := len(collected.refs), 0
+	for i, ref := range collected.refs {
+		if !validateLink(normalizeLink(unescapeAll(string(ref.Destination())))) || i >= len(defs) {
+			keep = i
+			break
+		}
+		offset += defs[i].Lines().Len()
+	}
+	for _, ref := range collected.refs[:keep] {
+		pc.AddReference(ref)
+	}
+	if keep == len(collected.refs) {
 		return
 	}
-	parser.LinkReferenceParagraphTransformer.Transform(node, reader, pc)
+	for _, def := range defs[keep:] {
+		parent.RemoveChild(parent, def)
+	}
+	node.SetLines(text.NewSegments())
+	node.Lines().AppendAll(original[offset:])
+	if keep > 0 {
+		// The paragraph now starts on the line after a definition.
+		node.SetBlankPreviousLines(false)
+	}
+	if node.Parent() == nil {
+		var after gast.Node = prev
+		if keep > 0 {
+			after = defs[keep-1]
+		}
+		if after == nil {
+			parent.InsertBefore(parent, parent.FirstChild(), node)
+		} else {
+			parent.InsertAfter(parent, after, node)
+		}
+	}
 }
 
-var referenceLabelRe = regexp.MustCompile(`^\[(?:[^\]\\]|\\.)+\]:`)
+// referenceCollector records the references goldmark's transformer parses
+// instead of registering them, so that those after an invalid one can be
+// dropped.
+type referenceCollector struct {
+	parser.Context
+	refs []parser.Reference
+}
 
-// invalidFirstReference reports whether the paragraph starts with a link
-// reference definition whose destination markdown-it's validateLink
-// refuses. markdown-it's reference rule then fails and the lines stay a
-// paragraph. Later definitions in the same paragraph are not checked.
-func invalidFirstReference(src []byte, lines *text.Segments) bool {
-	var b bytes.Buffer
-	for i := 0; i < lines.Len(); i++ {
-		seg := lines.At(i)
-		b.Write(seg.Value(src))
-	}
-	m := referenceLabelRe.Find(b.Bytes())
-	if m == nil {
-		return false
-	}
-	dest, ok := linkDestination(b.Bytes()[len(m):])
-	return ok && dest != "" && !validateLink(normalizeLink(unescapeAll(dest)))
+func (c *referenceCollector) AddReference(ref parser.Reference) {
+	c.refs = append(c.refs, ref)
 }
 
 var alignRe = regexp.MustCompile(`^:?-+:?$`)
@@ -708,7 +752,23 @@ type linkParser struct{ parser.InlineParser }
 
 func (p *linkParser) Parse(parent gast.Node, block text.Reader, pc parser.Context) gast.Node {
 	if line, _ := block.PeekLine(); len(line) > 1 && line[0] == ']' && line[1] == '(' {
-		if dest, ok := linkDestination(line[2:]); ok && !validateLink(normalizeLink(unescapeAll(dest))) {
+		rest := line[2:]
+		if isBlankBytes(rest) {
+			// markdown-it skips a line break before the destination, which
+			// is then on the next line of the paragraph.
+			l, pos := block.Position()
+			rest = append([]byte(nil), rest...)
+			for isBlankBytes(rest) {
+				block.AdvanceLine()
+				next, _ := block.PeekLine()
+				if next == nil {
+					break
+				}
+				rest = append(rest, next...)
+			}
+			block.SetPosition(l, pos)
+		}
+		if dest, ok := linkDestination(rest); ok && !validateLink(normalizeLink(unescapeAll(dest))) {
 			return nil
 		}
 	}
@@ -723,11 +783,20 @@ func (p *linkParser) CloseBlock(parent gast.Node, block text.Reader, pc parser.C
 	}
 }
 
+func isBlankBytes(s []byte) bool {
+	for _, c := range s {
+		if c != ' ' && c != '\t' && c != '\n' && c != '\r' {
+			return false
+		}
+	}
+	return true
+}
+
 // linkDestination scans a destination as markdown-it's parseLinkDestination
 // does, after the opening parenthesis and any whitespace.
 func linkDestination(s []byte) (string, bool) {
 	i := 0
-	for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n') {
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r') {
 		i++
 	}
 	if i < len(s) && s[i] == '<' {

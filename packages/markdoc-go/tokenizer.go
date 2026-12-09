@@ -529,7 +529,14 @@ func (ic *inlineConverter) node(n gast.Node) {
 		ic.children(n)
 		ic.push(&mdToken{Type: typ + "_close", Tag: tag, Nesting: -1, Markup: markup})
 	case *gast.Link:
-		attrs := [][2]any{{"href", normalizeLink(unescapeAll(string(n.Destination)))}}
+		href := normalizeLink(unescapeAll(string(n.Destination)))
+		if !validateLink(href) {
+			// linkParser and linkReferenceTransformer leave links markdown-it
+			// refuses as text. Should one get through, never emit its href.
+			ic.children(n)
+			return
+		}
+		attrs := [][2]any{{"href", href}}
 		if len(n.Title) > 0 {
 			attrs = append(attrs, [2]any{"title", unescapeAll(string(n.Title))})
 		}
@@ -552,7 +559,12 @@ func (ic *inlineConverter) node(n gast.Node) {
 		ic.push(&mdToken{Type: "text", Content: normalizeLinkText(label)})
 		ic.push(&mdToken{Type: "link_close", Tag: "a", Nesting: -1, Markup: "autolink", Info: "auto"})
 	case *gast.Image:
-		attrs := [][2]any{{"src", normalizeLink(unescapeAll(string(n.Destination)))}, {"alt", ""}}
+		href := normalizeLink(unescapeAll(string(n.Destination)))
+		if !validateLink(href) {
+			ic.children(n)
+			return
+		}
+		attrs := [][2]any{{"src", href}, {"alt", ""}}
 		if len(n.Title) > 0 {
 			attrs = append(attrs, [2]any{"title", unescapeAll(string(n.Title))})
 		}
