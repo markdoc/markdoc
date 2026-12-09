@@ -292,8 +292,6 @@ func validateNode(ctx context.Context, node *Node, config *Config) []ValidationE
 		})
 	}
 
-	attributes := mergedAttributes(schema)
-
 	for key := range node.Slots.All() {
 		if !hasSlot(schema, key) {
 			errors = append(errors, ValidationError{
@@ -305,7 +303,7 @@ func validateNode(ctx context.Context, node *Node, config *Config) []ValidationE
 
 	for key := range node.Attributes.All() {
 		value := node.Attributes.Get(key)
-		attrib, ok := lookupAttribute(attributes, key)
+		attrib, ok := schemaAttribute(schema, key)
 		if !ok {
 			errors = append(errors, ValidationError{
 				ID: "attribute-undefined", Level: LevelError,
@@ -377,7 +375,7 @@ func validateNode(ctx context.Context, node *Node, config *Config) []ValidationE
 		}
 	}
 
-	for _, attr := range attributes {
+	for attr := range schemaAttributes(schema) {
 		if attr.Required && js.IsUndefined(attributeValue(node.Attributes, attr.Name)) {
 			errors = append(errors, ValidationError{
 				ID: "attribute-missing-required", Level: LevelError,

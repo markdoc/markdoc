@@ -85,7 +85,7 @@ func (n *Node) TransformAttributes(ctx context.Context, config *Config) (*Ordere
 	schema := n.FindSchema(config)
 	output := NewOrderedMap()
 
-	for _, attr := range mergedAttributes(schema) {
+	for attr := range schemaAttributes(schema) {
 		if attr.NoRender {
 			continue
 		}

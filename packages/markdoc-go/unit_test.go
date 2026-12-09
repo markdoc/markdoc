@@ -456,6 +456,45 @@ func TestDescendants(t *testing.T) {
 	}
 }
 
+func TestSchemaAttributesMatchesMerge(t *testing.T) {
+	attr := func(name string, required bool) SchemaAttribute {
+		return SchemaAttribute{Name: name, Required: required}
+	}
+	for _, schema := range []*Schema{
+		nil,
+		{},
+		{Attributes: []SchemaAttribute{attr("a", false), attr("b", true)}},
+		{Attributes: []SchemaAttribute{attr("id", true), attr("a", false)}},
+		{Attributes: []SchemaAttribute{attr("a", false), attr("b", false), attr("a", true)}},
+		{Attributes: []SchemaAttribute{attr("a", false), attr("2", false), attr("class", true), attr("0", true)}},
+	} {
+		var want []SchemaAttribute
+		if schema == nil {
+			want = orderAttributes(GlobalAttributes)
+		} else {
+			want = orderAttributes(GlobalAttributes, schema.Attributes)
+		}
+		var got []SchemaAttribute
+		for a := range schemaAttributes(schema) {
+			got = append(got, a)
+		}
+		if len(got) != len(want) {
+			t.Fatalf("%v: got %d attributes, want %d", schema, len(got), len(want))
+		}
+		for i := range want {
+			if got[i].Name != want[i].Name || got[i].Required != want[i].Required {
+				t.Errorf("%v: attribute %d = %+v, want %+v", schema, i, got[i], want[i])
+			}
+			if a, ok := schemaAttribute(schema, want[i].Name); !ok || a.Required != want[i].Required {
+				t.Errorf("%v: schemaAttribute(%q) = %+v, %v", schema, want[i].Name, a, ok)
+			}
+		}
+		if _, ok := schemaAttribute(schema, "missing"); ok {
+			t.Errorf("%v: found a missing attribute", schema)
+		}
+	}
+}
+
 func TestIsArrayIndex(t *testing.T) {
 	for k, want := range map[string]bool{
 		"0": true, "7": true, "10": true, "4294967294": true,

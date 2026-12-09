@@ -2,6 +2,7 @@ package markdoc
 
 import (
 	"context"
+	"iter"
 	"regexp"
 )
 
@@ -215,13 +216,68 @@ func mergeMaps[V any](base, over map[string]V) map[string]V {
 	return out
 }
 
-// mergedAttributes returns the global attributes followed by the schema's,
-// as JS {...globalAttributes, ...schema.attributes}.
-func mergedAttributes(schema *Schema) []SchemaAttribute {
-	if schema == nil {
-		return orderAttributes(GlobalAttributes)
+// schemaAttributes yields the global attributes followed by the schema's,
+// as JS {...globalAttributes, ...schema.attributes} orders them. It builds
+// the merged list only when a name is integer-like,
+// which JS orders first; otherwise each global attribute keeps its place
+// with the schema's replacement, as does each repeated schema attribute.
+func schemaAttributes(schema *Schema) iter.Seq[SchemaAttribute] {
+	return func(yield func(SchemaAttribute) bool) {
+		var attrs []SchemaAttribute
+		if schema != nil {
+			attrs = schema.Attributes
+		}
+		for _, a := range attrs {
+			if isArrayIndex(a.Name) {
+				for _, a := range orderAttributes(GlobalAttributes, attrs) {
+					if !yield(a) {
+						return
+					}
+				}
+				return
+			}
+		}
+		for _, g := range GlobalAttributes {
+			if a, ok := lastAttribute(attrs, g.Name); ok {
+				g = a
+			}
+			if !yield(g) {
+				return
+			}
+		}
+		for i, a := range attrs {
+			if _, global := lastAttribute(GlobalAttributes, a.Name); global {
+				continue
+			}
+			if _, seen := lastAttribute(attrs[:i], a.Name); seen {
+				continue
+			}
+			a, _ = lastAttribute(attrs[i:], a.Name)
+			if !yield(a) {
+				return
+			}
+		}
 	}
-	return orderAttributes(GlobalAttributes, schema.Attributes)
+}
+
+// schemaAttribute looks an attribute up by name in the schema's merged
+// attributes: the schema's last attribute of that name, or a global one.
+func schemaAttribute(schema *Schema, name string) (SchemaAttribute, bool) {
+	if schema != nil {
+		if a, ok := lastAttribute(schema.Attributes, name); ok {
+			return a, true
+		}
+	}
+	return lastAttribute(GlobalAttributes, name)
+}
+
+func lastAttribute(attrs []SchemaAttribute, name string) (SchemaAttribute, bool) {
+	for i := len(attrs) - 1; i >= 0; i-- {
+		if attrs[i].Name == name {
+			return attrs[i], true
+		}
+	}
+	return SchemaAttribute{}, false
 }
 
 // orderAttributes merges attribute lists the way JS spreads objects: a
