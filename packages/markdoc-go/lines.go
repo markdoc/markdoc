@@ -10,7 +10,7 @@ import (
 	east "github.com/yuin/goldmark/extension/ast"
 )
 
-func (c *converter) lineMax() int { return countLines(c.src) }
+func (c *converter) lineMax() int { return c.lines }
 
 // isEmpty reports whether a line is blank. Lines inside the blockquote
 // quote are checked after removing container prefixes, as markdown-it

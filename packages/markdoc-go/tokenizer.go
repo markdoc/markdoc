@@ -112,7 +112,7 @@ func (t *mdTokenizer) tokenize(content string) []*mdToken {
 	pc.Set(recorderKey, rec)
 	doc := t.parser.Parse(text.NewReader(src), parser.WithContext(pc))
 
-	c := &converter{src: src, rec: rec, ends: map[gast.Node]int{}, lineStarts: lineStarts(src)}
+	c := &converter{src: src, lines: countLines(src), rec: rec, ends: map[gast.Node]int{}, lineStarts: lineStarts(src)}
 	c.blocks(doc)
 	c.markTight()
 	annotateFences(c.tokens)
@@ -175,7 +175,9 @@ func (p *indentedParagraphParser) CanAcceptIndentedLine() bool { return true }
 
 // converter flattens the goldmark AST into markdown-it tokens.
 type converter struct {
-	src        []byte
+	src []byte
+	// lines is countLines(src), which the line rules compare against often.
+	lines      int
 	rec        *lineRecorder
 	ends       map[gast.Node]int
 	lineStarts []int
