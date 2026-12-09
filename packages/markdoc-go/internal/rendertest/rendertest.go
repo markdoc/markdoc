@@ -3,6 +3,7 @@
 package rendertest
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,7 +17,7 @@ import (
 
 // Run runs a subtest for each fixture with an output recorded by output,
 // comparing it with what render writes for the fixture's tree.
-func Run(t *testing.T, output func(fixtures.Fixture) json.RawMessage, render func(w io.Writer, tree any) error) {
+func Run(t *testing.T, output func(fixtures.Fixture) json.RawMessage, render func(ctx context.Context, w io.Writer, tree any) error) {
 	suites, err := fixtures.Load()
 	if err != nil {
 		t.Fatalf("loading fixtures: %v; run node scripts/gen-fixtures.mjs", err)
@@ -38,7 +39,7 @@ func Run(t *testing.T, output func(fixtures.Fixture) json.RawMessage, render fun
 						t.Fatalf("decoding the transform output: %v", err)
 					}
 					var b strings.Builder
-					if err := render(&b, tree); err != nil {
+					if err := render(context.Background(), &b, tree); err != nil {
 						t.Fatal(err)
 					}
 					if got := b.String(); got != want {

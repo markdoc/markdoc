@@ -35,7 +35,7 @@ func transform(t *testing.T, n *markdoc.Node, c *markdoc.Config) any {
 func render(t *testing.T, tree any) string {
 	t.Helper()
 	var b strings.Builder
-	if err := (html.Renderer{}).Render(&b, tree); err != nil {
+	if err := (html.Renderer{}).Render(context.Background(), &b, tree); err != nil {
 		t.Fatal(err)
 	}
 	return b.String()
@@ -104,18 +104,18 @@ func TestHandlers(t *testing.T) {
 	before, _ := json.Marshal(tree)
 
 	r := html.Renderer{Handlers: map[string]html.Handler{
-		"Callout": func(tag *markdoc.Tag, ctx html.Context) (any, error) {
-			children, err := ctx.RenderChildren(tag.Children)
+		"Callout": func(tag *markdoc.Tag, rc html.RenderContext) (any, error) {
+			children, err := rc.RenderChildren(tag.Children)
 			return markdoc.NewTag("div", attrs("class", "callout"), []any{children}), err
 		},
-		"Icon": func(*markdoc.Tag, html.Context) (any, error) {
+		"Icon": func(*markdoc.Tag, html.RenderContext) (any, error) {
 			return markdoc.NewTag("svg", attrs("aria-hidden", "true"), nil), nil
 		},
 		"Layout":     html.Children,
 		"CopyButton": html.None,
 	}}
 	var b strings.Builder
-	if err := r.Render(&b, tree); err != nil {
+	if err := r.Render(context.Background(), &b, tree); err != nil {
 		t.Fatal(err)
 	}
 	if want := `<article><div class="callout"><p>Note <svg aria-hidden="true"></svg></p></div></article>`; b.String() != want {
@@ -129,11 +129,11 @@ func TestHandlers(t *testing.T) {
 	// an element of its own name.
 	b.Reset()
 	same := html.Renderer{Handlers: map[string]html.Handler{
-		"p": func(tag *markdoc.Tag, _ html.Context) (any, error) {
+		"p": func(tag *markdoc.Tag, _ html.RenderContext) (any, error) {
 			return markdoc.NewTag("p", attrs("class", "x"), tag.Children), nil
 		},
 	}}
-	if err := same.Render(&b, markdoc.NewTag("p", nil, []any{"a"})); err != nil {
+	if err := same.Render(context.Background(), &b, markdoc.NewTag("p", nil, []any{"a"})); err != nil {
 		t.Fatal(err)
 	}
 	if want := `<p class="x">a</p>`; b.String() != want {
@@ -142,10 +142,42 @@ func TestHandlers(t *testing.T) {
 
 	failing := html.Renderer{Handlers: map[string]html.Handler{
 		"Outer":  html.Children,
-		"Broken": func(*markdoc.Tag, html.Context) (any, error) { return nil, errors.New("handler failed") },
+		"Broken": func(*markdoc.Tag, html.RenderContext) (any, error) { return nil, errors.New("handler failed") },
 	}}
 	nested := markdoc.NewTag("Outer", nil, []any{markdoc.NewTag("Broken", nil, nil)})
-	if err := failing.Render(&b, nested); err == nil || err.Error() != "handler failed" {
+	if err := failing.Render(context.Background(), &b, nested); err == nil || err.Error() != "handler failed" {
 		t.Errorf("propagates handler errors: %v", err)
+	}
+}
+
+func TestRenderContext(t *testing.T) {
+	type key struct{}
+	ctx := context.WithValue(context.Background(), key{}, "value")
+	var got any
+	r := html.Renderer{Handlers: map[string]html.Handler{
+		"p": func(tag *markdoc.Tag, rc html.RenderContext) (any, error) {
+			got = rc.Context().Value(key{})
+			return rc.RenderChildren(tag.Children)
+		},
+	}}
+	tree := markdoc.NewTag("div", nil, []any{markdoc.NewTag("p", nil, []any{"a"})})
+	var b strings.Builder
+	if err := r.Render(ctx, &b, tree); err != nil {
+		t.Fatal(err)
+	}
+	if got != "value" {
+		t.Errorf("handler got %v from its context", got)
+	}
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, r := range []html.Renderer{{}, r} {
+		b.Reset()
+		if err := r.Render(cancelled, &b, tree); !errors.Is(err, context.Canceled) {
+			t.Errorf("Render with a cancelled context = %v", err)
+		}
+		if b.Len() > 0 {
+			t.Errorf("Render with a cancelled context wrote %q", b.String())
+		}
 	}
 }

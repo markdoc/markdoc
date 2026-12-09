@@ -8,6 +8,7 @@
 package md
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"slices"
@@ -22,26 +23,31 @@ import (
 // A Handler converts a rendered tag to Markdown AST nodes: Markdoc nodes of
 // the types Markdown can express, such as "paragraph", "list" or "text".
 // Tags, annotations and unresolved variables or functions are errors.
-type Handler func(tag *markdoc.Tag, ctx Context) ([]*markdoc.Node, error)
+type Handler func(tag *markdoc.Tag, rc RenderContext) ([]*markdoc.Node, error)
 
-// Context is passed to a Handler.
-type Context struct {
+// RenderContext is passed to a Handler.
+type RenderContext struct {
+	ctx      context.Context
 	handlers map[string]Handler
 }
 
+// Context returns the context.Context passed to Render, which carries any
+// values the handlers need for this render.
+func (rc RenderContext) Context() context.Context { return rc.ctx }
+
 // RenderChildren converts content, such as a tag's Children, to Markdown AST
 // nodes, applying the handlers.
-func (c Context) RenderChildren(content any) ([]*markdoc.Node, error) {
-	return convert(content, c)
+func (rc RenderContext) RenderChildren(content any) ([]*markdoc.Node, error) {
+	return convert(content, rc)
 }
 
 var (
 	// Children renders a tag as its children.
-	Children Handler = func(tag *markdoc.Tag, ctx Context) ([]*markdoc.Node, error) {
-		return ctx.RenderChildren(tag.Children)
+	Children Handler = func(tag *markdoc.Tag, rc RenderContext) ([]*markdoc.Node, error) {
+		return rc.RenderChildren(tag.Children)
 	}
 	// None renders nothing for a tag or its children.
-	None Handler = func(*markdoc.Tag, Context) ([]*markdoc.Node, error) { return nil, nil }
+	None Handler = func(*markdoc.Tag, RenderContext) ([]*markdoc.Node, error) { return nil, nil }
 )
 
 // Renderer renders trees as Markdown. The zero value converts the tags
@@ -53,10 +59,14 @@ type Renderer struct {
 	Handlers map[string]Handler
 }
 
-// Render writes tree as Markdown. It returns an error from a handler, for
-// content Markdown can't express, or from w.
-func (r Renderer) Render(w io.Writer, tree any) (err error) {
-	nodes, err := convert(tree, Context{r.Handlers})
+// Render writes tree as Markdown. ctx is passed to the handlers, and Render
+// stops with ctx.Err() once ctx is done. It returns an error from a handler,
+// for content Markdown can't express, or from w.
+func (r Renderer) Render(ctx context.Context, w io.Writer, tree any) (err error) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	nodes, err := convert(tree, RenderContext{ctx, r.Handlers})
 	if err != nil {
 		return err
 	}
@@ -136,8 +146,8 @@ func textContent(content any) string {
 }
 
 func wrap(typ string, attributes func(a *markdoc.OrderedMap) []any) Handler {
-	return func(tag *markdoc.Tag, ctx Context) ([]*markdoc.Node, error) {
-		children, err := ctx.RenderChildren(tag.Children)
+	return func(tag *markdoc.Tag, rc RenderContext) ([]*markdoc.Node, error) {
+		children, err := rc.RenderChildren(tag.Children)
 		if err != nil {
 			return nil, err
 		}
@@ -150,7 +160,7 @@ func wrap(typ string, attributes func(a *markdoc.OrderedMap) []any) Handler {
 }
 
 func leaf(n func(tag *markdoc.Tag) *markdoc.Node) Handler {
-	return func(tag *markdoc.Tag, _ Context) ([]*markdoc.Node, error) {
+	return func(tag *markdoc.Tag, _ RenderContext) ([]*markdoc.Node, error) {
 		return []*markdoc.Node{n(tag)}, nil
 	}
 }
@@ -213,7 +223,7 @@ func init() {
 
 // convert converts a renderable tree to Markdown AST nodes, without
 // normalization.
-func convert(content any, ctx Context) ([]*markdoc.Node, error) {
+func convert(content any, rc RenderContext) ([]*markdoc.Node, error) {
 	switch c := content.(type) {
 	case string:
 		return []*markdoc.Node{node("text", nil, "content", c)}, nil
@@ -221,7 +231,7 @@ func convert(content any, ctx Context) ([]*markdoc.Node, error) {
 		if c == nil {
 			return nil, nil
 		}
-		return convertTag(c, ctx)
+		return convertTag(c, rc)
 	case bool:
 		return nil, nil
 	}
@@ -231,7 +241,7 @@ func convert(content any, ctx Context) ([]*markdoc.Node, error) {
 	items, _ := js.AsArray(content)
 	var out []*markdoc.Node
 	for _, item := range items {
-		nodes, err := convert(item, ctx)
+		nodes, err := convert(item, rc)
 		if err != nil {
 			return nil, err
 		}
@@ -240,15 +250,18 @@ func convert(content any, ctx Context) ([]*markdoc.Node, error) {
 	return out, nil
 }
 
-func convertTag(tag *markdoc.Tag, ctx Context) ([]*markdoc.Node, error) {
-	handler := ctx.handlers[tag.Name]
+func convertTag(tag *markdoc.Tag, rc RenderContext) ([]*markdoc.Node, error) {
+	if err := rc.ctx.Err(); err != nil {
+		return nil, err
+	}
+	handler := rc.handlers[tag.Name]
 	if handler == nil {
 		if builtin := builtins[tag.Name]; builtin != nil {
-			return builtin(tag, ctx)
+			return builtin(tag, rc)
 		}
-		return ctx.RenderChildren(tag.Children)
+		return rc.RenderChildren(tag.Children)
 	}
-	nodes, err := handler(tag, ctx)
+	nodes, err := handler(tag, rc)
 	if err != nil {
 		return nil, err
 	}

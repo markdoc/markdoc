@@ -37,7 +37,7 @@ func Example() {
 	if err != nil {
 		panic(err)
 	}
-	if err := (html.Renderer{}).Render(os.Stdout, tree); err != nil {
+	if err := (html.Renderer{}).Render(ctx, os.Stdout, tree); err != nil {
 		panic(err)
 	}
 	// Output:
@@ -88,7 +88,7 @@ func ExampleSchema_transform() {
 		},
 	}
 	tree, _ := markdoc.Transform(context.Background(), markdoc.Parse("Say {% shout %}hello{% /shout %}."), config)
-	if err := (html.Renderer{}).Render(os.Stdout, tree); err != nil {
+	if err := (html.Renderer{}).Render(context.Background(), os.Stdout, tree); err != nil {
 		panic(err)
 	}
 	// Output:
@@ -107,7 +107,7 @@ func ExampleConfigFunction() {
 		},
 	}
 	tree, _ := markdoc.Transform(context.Background(), markdoc.Parse(`{% uppercase("hi") %} and {% if equals(1, 1) %}equal{% /if %}`), config)
-	if err := (html.Renderer{}).Render(os.Stdout, tree); err != nil {
+	if err := (html.Renderer{}).Render(context.Background(), os.Stdout, tree); err != nil {
 		panic(err)
 	}
 	// Output:

@@ -57,8 +57,24 @@ handlers turn into output.
 
 Each renderer is a `Renderer` value. Its zero value renders the built-in
 nodes, and `Handlers`, keyed by rendered tag name, render everything else.
-A handler calls `ctx.RenderChildren` to render the tag's children, and
-`Children` and `None` render a tag as its children or as nothing.
+A handler gets a `RenderContext`, here `rc`, and calls `rc.RenderChildren` to
+render the tag's children; `Children` and `None` render a tag as its children
+or as nothing.
+
+`Render` takes a `context.Context` first, like Transform, and stops with
+`ctx.Err()` once it is done. Handlers read it with `rc.Context()`, so values a
+render needs, such as the current page, travel in it with a typed accessor:
+
+```go
+type pageKey struct{}
+
+func pageFrom(ctx context.Context) *Page {
+	p, _ := ctx.Value(pageKey{}).(*Page)
+	return p
+}
+
+err := r.Render(context.WithValue(ctx, pageKey{}, page), os.Stdout, tree)
+```
 
 ### HTML
 
@@ -66,14 +82,14 @@ A handler calls `ctx.RenderChildren` to render the tag's children, and
 import "markdoc.dev/markdoc/renderers/html"
 
 r := html.Renderer{Handlers: map[string]html.Handler{
-	"Callout": func(tag *markdoc.Tag, ctx html.Context) (any, error) {
-		children, err := ctx.RenderChildren(tag.Children)
+	"Callout": func(tag *markdoc.Tag, rc html.RenderContext) (any, error) {
+		children, err := rc.RenderChildren(tag.Children)
 		attrs := markdoc.NewOrderedMap()
 		attrs.Set("class", "callout "+tag.Attributes.Get("type").(string))
 		return markdoc.NewTag("aside", attrs, []any{children}), err
 	},
 }}
-err := r.Render(os.Stdout, tree)
+err := r.Render(ctx, os.Stdout, tree)
 ```
 
 ```html
@@ -89,12 +105,12 @@ of the output.
 import "markdoc.dev/markdoc/renderers/md"
 
 r := md.Renderer{Handlers: map[string]md.Handler{
-	"Callout": func(tag *markdoc.Tag, ctx md.Context) ([]*markdoc.Node, error) {
-		children, err := ctx.RenderChildren(tag.Children)
+	"Callout": func(tag *markdoc.Tag, rc md.RenderContext) ([]*markdoc.Node, error) {
+		children, err := rc.RenderChildren(tag.Children)
 		return []*markdoc.Node{markdoc.NewNode("blockquote", nil, children, "")}, err
 	},
 }}
-err := r.Render(os.Stdout, tree)
+err := r.Render(ctx, os.Stdout, tree)
 ```
 
 ```markdown
@@ -117,8 +133,10 @@ It doesn't support:
   options, as `Markdoc.parse` uses them. The `typographer`, `linkify`,
   `breaks`, `html`, `allowIndentation` and `allowComments` options and link
   validation options aren't available, and Parse takes source, not tokens.
-- **Promises.** Hooks are synchronous. They take a `context.Context` for
-  cancellation and deadlines instead.
+- **Promises.** Hooks and handlers are synchronous. They take a
+  `context.Context` for cancellation and deadlines instead.
+- **Render data.** The JS Markdown renderer's `data` option has no
+  equivalent: values travel in the `context.Context` passed to `Render`.
 - **React.** There are HTML and Markdown renderers, but no React renderers,
   and a schema's `Render` is a tag name, not a component.
 - **JS regular expressions.** `MatchRegexp` takes a Go `*regexp.Regexp`, so

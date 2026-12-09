@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"html"
 	"strings"
 	"testing"
@@ -54,7 +55,7 @@ func renderErr(tree any, r *md.Renderer) (string, error) {
 		r = &md.Renderer{}
 	}
 	var b strings.Builder
-	err := r.Render(&b, tree)
+	err := r.Render(context.Background(), &b, tree)
 	return b.String(), err
 }
 
@@ -75,7 +76,7 @@ func markdown(t *testing.T, source string, config *markdoc.Config) string {
 func renderHTML(t *testing.T, tree any) string {
 	t.Helper()
 	var b strings.Builder
-	if err := (htmlrenderer.Renderer{}).Render(&b, tree); err != nil {
+	if err := (htmlrenderer.Renderer{}).Render(context.Background(), &b, tree); err != nil {
 		t.Fatal(err)
 	}
 	return b.String()
@@ -158,8 +159,8 @@ func TestStandardElements(t *testing.T) {
 }
 
 func TestHandlers(t *testing.T) {
-	blockquote := func(tag *markdoc.Tag, ctx md.Context) ([]*markdoc.Node, error) {
-		children, err := ctx.RenderChildren(tag.Children)
+	blockquote := func(tag *markdoc.Tag, rc md.RenderContext) ([]*markdoc.Node, error) {
+		children, err := rc.RenderChildren(tag.Children)
 		return []*markdoc.Node{newNode("blockquote", children)}, err
 	}
 
@@ -175,8 +176,8 @@ func TestHandlers(t *testing.T) {
 	expect(t, "converts custom components", got, "> Note with **bold**\n> \n> - item\n")
 
 	got = render(t, transform(t, "# Title\n\nText", nil), &md.Renderer{Handlers: map[string]md.Handler{
-		"h1": func(tag *markdoc.Tag, ctx md.Context) ([]*markdoc.Node, error) {
-			children, err := ctx.RenderChildren(tag.Children)
+		"h1": func(tag *markdoc.Tag, rc md.RenderContext) ([]*markdoc.Node, error) {
+			children, err := rc.RenderChildren(tag.Children)
 			return []*markdoc.Node{newNode("paragraph", []*markdoc.Node{newNode("strong", children)})}, err
 		},
 		"p": md.None,
@@ -188,22 +189,22 @@ func TestHandlers(t *testing.T) {
 
 	got = render(t, tag("Outer", nil, tag("Inner", nil, "text")), &md.Renderer{Handlers: map[string]md.Handler{
 		"Outer": blockquote,
-		"Inner": func(tag *markdoc.Tag, ctx md.Context) ([]*markdoc.Node, error) {
-			children, err := ctx.RenderChildren(tag.Children)
+		"Inner": func(tag *markdoc.Tag, rc md.RenderContext) ([]*markdoc.Node, error) {
+			children, err := rc.RenderChildren(tag.Children)
 			return []*markdoc.Node{newNode("em", children), newNode("text", nil, "content", "!")}, err
 		},
 	}})
 	expect(t, "renders nested children through handlers", got, "> *text*!\n")
 
 	got = render(t, transform(t, "| a |\n| - |\n| b |", nil), &md.Renderer{Handlers: map[string]md.Handler{
-		"table": func(tag *markdoc.Tag, _ md.Context) ([]*markdoc.Node, error) {
+		"table": func(tag *markdoc.Tag, _ md.RenderContext) ([]*markdoc.Node, error) {
 			b, _ := json.Marshal(len(tag.Children))
 			return []*markdoc.Node{newNode("fence", nil, "content", string(b)+"\n")}, nil
 		},
 	}})
 	expect(t, "can render rich table cells", got, "```\n2\n```\n")
 
-	handlerErr := func(*markdoc.Tag, md.Context) ([]*markdoc.Node, error) {
+	handlerErr := func(*markdoc.Tag, md.RenderContext) ([]*markdoc.Node, error) {
 		return nil, errorString("handler failed")
 	}
 	if _, err := renderErr(tag("Broken", nil, "x"), &md.Renderer{Handlers: map[string]md.Handler{"Broken": handlerErr}}); err == nil || err.Error() != "handler failed" {
@@ -215,7 +216,7 @@ func TestHandlers(t *testing.T) {
 	}
 
 	returning := func(nodes ...*markdoc.Node) *md.Renderer {
-		return &md.Renderer{Handlers: map[string]md.Handler{"Bad": func(*markdoc.Tag, md.Context) ([]*markdoc.Node, error) {
+		return &md.Renderer{Handlers: map[string]md.Handler{"Bad": func(*markdoc.Tag, md.RenderContext) ([]*markdoc.Node, error) {
 			return nodes, nil
 		}}}
 	}
@@ -426,4 +427,34 @@ func TestTables(t *testing.T) {
 // fixtures record it, which they do if it renders Markdown.
 func TestFixtures(t *testing.T) {
 	rendertest.Run(t, func(f fixtures.Fixture) json.RawMessage { return f.MD }, md.Renderer{}.Render)
+}
+
+func TestRenderContext(t *testing.T) {
+	type key struct{}
+	ctx := context.WithValue(context.Background(), key{}, "value")
+	var got any
+	r := md.Renderer{Handlers: map[string]md.Handler{
+		"Callout": func(tag *markdoc.Tag, rc md.RenderContext) ([]*markdoc.Node, error) {
+			got = rc.Context().Value(key{})
+			return rc.RenderChildren(tag.Children)
+		},
+	}}
+	tree := markdoc.NewTag("Callout", nil, []any{markdoc.NewTag("p", nil, []any{"a"})})
+	var b strings.Builder
+	if err := r.Render(ctx, &b, tree); err != nil {
+		t.Fatal(err)
+	}
+	if got != "value" {
+		t.Errorf("handler got %v from its context", got)
+	}
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	b.Reset()
+	if err := r.Render(cancelled, &b, tree); !errors.Is(err, context.Canceled) {
+		t.Errorf("Render with a cancelled context = %v", err)
+	}
+	if b.Len() > 0 {
+		t.Errorf("Render with a cancelled context wrote %q", b.String())
+	}
 }

@@ -9,7 +9,7 @@
 // scalars, which the packages under renderers render, such as
 // markdoc.dev/markdoc/renderers/html. Format prints an AST as Markdoc
 // source. Validate and Transform pass their context.Context to every hook
-// in the Config.
+// in the Config, and renderers pass theirs to every handler.
 //
 // JS values map to Go as follows: objects are *OrderedMap, which keeps JS
 // key order; numbers are float64; arrays are []any; null is nil; and

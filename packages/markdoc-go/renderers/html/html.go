@@ -6,6 +6,7 @@
 package html
 
 import (
+	"context"
 	"io"
 	"strings"
 
@@ -46,27 +47,32 @@ func isAttributeName(s string) bool {
 
 // A Handler renders a tag as other content: a tree of *markdoc.Tag values
 // and scalars, which is written as it is returned. Children it includes
-// should come from ctx.RenderChildren so that handlers apply to them too.
-type Handler func(tag *markdoc.Tag, ctx Context) (any, error)
+// should come from rc.RenderChildren so that handlers apply to them too.
+type Handler func(tag *markdoc.Tag, rc RenderContext) (any, error)
 
-// Context is passed to a Handler.
-type Context struct {
+// RenderContext is passed to a Handler.
+type RenderContext struct {
+	ctx      context.Context
 	handlers map[string]Handler
 }
 
+// Context returns the context.Context passed to Render, which carries any
+// values the handlers need for this render.
+func (rc RenderContext) Context() context.Context { return rc.ctx }
+
 // RenderChildren returns content, such as a tag's Children, with the
 // handlers applied.
-func (c Context) RenderChildren(content any) (any, error) {
-	return c.resolve(content)
+func (rc RenderContext) RenderChildren(content any) (any, error) {
+	return rc.resolve(content)
 }
 
 var (
 	// Children renders a tag as its children.
-	Children Handler = func(tag *markdoc.Tag, ctx Context) (any, error) {
-		return ctx.RenderChildren(tag.Children)
+	Children Handler = func(tag *markdoc.Tag, rc RenderContext) (any, error) {
+		return rc.RenderChildren(tag.Children)
 	}
 	// None renders nothing for a tag or its children.
-	None Handler = func(*markdoc.Tag, Context) (any, error) { return nil, nil }
+	None Handler = func(*markdoc.Tag, RenderContext) (any, error) { return nil, nil }
 )
 
 // Renderer renders trees as HTML. The zero value renders every tag as an
@@ -77,12 +83,16 @@ type Renderer struct {
 }
 
 // Render writes tree as HTML. Strings and numbers are escaped, *markdoc.Tag
-// values become elements, and other values render nothing. It returns an
-// error from a handler or from w.
-func (r Renderer) Render(w io.Writer, tree any) error {
+// values become elements, and other values render nothing. ctx is passed
+// to the handlers, and Render stops with ctx.Err() once ctx is done. It
+// returns an error from a handler or from w.
+func (r Renderer) Render(ctx context.Context, w io.Writer, tree any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if len(r.Handlers) > 0 {
 		var err error
-		if tree, err = (Context{r.Handlers}).resolve(tree); err != nil {
+		if tree, err = (RenderContext{ctx, r.Handlers}).resolve(tree); err != nil {
 			return err
 		}
 	}
@@ -92,16 +102,19 @@ func (r Renderer) Render(w io.Writer, tree any) error {
 }
 
 // resolve applies the handlers to a tree, copying the tags it changes.
-func (c Context) resolve(content any) (any, error) {
+func (rc RenderContext) resolve(content any) (any, error) {
 	switch v := content.(type) {
 	case *markdoc.Tag:
 		if v == nil {
 			return v, nil
 		}
-		if handler := c.handlers[v.Name]; handler != nil {
-			return handler(v, c)
+		if err := rc.ctx.Err(); err != nil {
+			return nil, err
 		}
-		children, err := c.resolve(v.Children)
+		if handler := rc.handlers[v.Name]; handler != nil {
+			return handler(v, rc)
+		}
+		children, err := rc.resolve(v.Children)
 		if err != nil {
 			return nil, err
 		}
@@ -117,7 +130,7 @@ func (c Context) resolve(content any) (any, error) {
 	out := make([]any, len(items))
 	for i, item := range items {
 		var err error
-		if out[i], err = c.resolve(item); err != nil {
+		if out[i], err = rc.resolve(item); err != nil {
 			return nil, err
 		}
 	}
