@@ -158,6 +158,8 @@ type lineRecorder struct {
 	// truncated holds the containers whose blocks reached maxNesting, which
 	// markdown-it ends at the line it would have tokenized them to.
 	truncated map[gast.Node]bool
+	// lastOpened is the block opened last.
+	lastOpened gast.Node
 	// imageLabels holds each image's label.
 	imageLabels map[*gast.Image]string
 	// dropped holds the containers, nil being the document, whose remaining
@@ -198,6 +200,9 @@ func (p *recordingParser) Open(parent gast.Node, reader text.Reader, pc parser.C
 	node, state := p.BlockParser.Open(parent, reader, pc)
 	if b, ok := node.(*annotationBlock); ok {
 		rec.tagLevel += b.token.Nesting
+	}
+	if node != nil {
+		rec.lastOpened = node
 	}
 	return node, state
 }
@@ -245,12 +250,18 @@ func blockLevel(n gast.Node) int {
 
 func (p *recordingParser) Close(node gast.Node, reader text.Reader, pc parser.Context) {
 	p.BlockParser.Close(node, reader, pc)
+	rec := pc.Get(recorderKey).(*lineRecorder)
 	line, _ := reader.Position()
 	// At EOF the reader stays on the last line; markdown-it ends at lineMax.
+	// goldmark closes the blocks open there innermost first, so a block
+	// closing while the one opened last is open is closing mid-line, when a
+	// block that opened on the last line has read to its end.
 	if next, _ := reader.PeekLine(); next == nil {
-		line = pc.Get(recorderKey).(*lineRecorder).lines
+		if _, closed := rec.ends[rec.lastOpened]; rec.lastOpened == nil || rec.lastOpened == node || closed {
+			line = rec.lines
+		}
 	}
-	pc.Get(recorderKey).(*lineRecorder).ends[node] = line
+	rec.ends[node] = line
 }
 
 // Indented code is disabled in Markdoc, so indented lines are paragraphs.
@@ -397,9 +408,11 @@ func (c *converter) fenceEnd(n *gast.FencedCodeBlock, start int) int {
 	// goldmark closes a fence on its closing line; markdown-it's map includes
 	// it. The closing line is checked without container prefixes like `> `.
 	if end < len(c.lineStarts) {
-		closing := c.lineText(end)
-		if stripped, ok := stripContainers(closing, n.Parent()); ok {
-			closing = stripped
+		// A line outside the fence's containers, which ended it, isn't its
+		// closing line.
+		closing, ok := stripContainers(c.lineText(end), n.Parent())
+		if !ok {
+			return end
 		}
 		closing = strings.TrimSpace(closing)
 		if strings.HasPrefix(closing, string(c.src[n.Pos()])) && end > start {
