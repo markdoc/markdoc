@@ -21,8 +21,8 @@ func (c *converter) isEmpty(line int, quote gast.Node) bool {
 	}
 	s := c.lineText(line)
 	if quote != nil && line < c.recordedEnd(quote) {
-		if line == c.lineOf(quote.Pos()) {
-			s = string(c.src[quote.Pos()+1 : c.lineStarts[line]+len(s)])
+		if line == c.lineOf(c.pos(quote)) {
+			s = string(c.src[c.pos(quote)+1 : c.lineStarts[line]+len(s)])
 		} else if stripped, ok := stripContainers(s, quote); ok {
 			s = stripped
 		}
@@ -102,9 +102,9 @@ func (c *converter) computeEnd(n gast.Node) int {
 		lines := n.Lines()
 		return c.lineOf(lines.At(lines.Len()-1).Start) + 1
 	case *gast.Heading, *gast.ThematicBreak:
-		return c.lineOf(n.Pos()) + 1
+		return c.lineOf(c.pos(n)) + 1
 	case *gast.FencedCodeBlock:
-		return c.fenceEnd(n, c.lineOf(n.Pos()))
+		return c.fenceEnd(n, c.lineOf(c.pos(n)))
 	case *annotationBlock:
 		return n.token.Map[1]
 	case *frontmatterBlock:
@@ -127,7 +127,7 @@ func (c *converter) computeEnd(n gast.Node) int {
 		if c.rec.truncated[n] {
 			return endLine
 		}
-		start := c.lineOf(n.Pos())
+		start := c.lineOf(c.pos(n))
 		if last, ok := c.lastEnd(n); ok {
 			return c.afterTokenize(last, endLine, quoted)
 		}
@@ -158,7 +158,7 @@ func (c *converter) tableStart(n *east.Table) int {
 		walk(h)
 	}
 	if found < 0 {
-		return c.lineOf(n.Pos())
+		return c.lineOf(c.pos(n))
 	}
 	return found
 }

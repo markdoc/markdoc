@@ -119,6 +119,12 @@ func (t *mdTokenizer) tokenize(content string) []*mdToken {
 	return c.tokens
 }
 
+// pos is n.Pos() corrected for padding: where the block's first character
+// is in the source.
+func (c *converter) pos(n gast.Node) int {
+	return n.Pos() - c.rec.posFix[n]
+}
+
 func lineStarts(src []byte) []int {
 	starts := []int{0}
 	for i, b := range src {
@@ -158,6 +164,10 @@ type lineRecorder struct {
 	// truncated holds the containers whose blocks reached maxNesting, which
 	// markdown-it ends at the line it would have tokenized them to.
 	truncated map[gast.Node]bool
+	// posFix is how far past its start goldmark sets a block's Pos: by the
+	// padding of a tab a container's indentation took part of, which the
+	// block offset counts but the segment's start is past.
+	posFix map[gast.Node]int
 	// lastOpened is the block opened last.
 	lastOpened gast.Node
 	// imageLabels holds each image's label.
@@ -197,7 +207,15 @@ func (p *recordingParser) Open(parent gast.Node, reader text.Reader, pc parser.C
 		}
 		return nil, parser.NoChildren
 	}
+	_, seg := reader.Position()
+	fix := min(seg.Padding, max(pc.BlockOffset(), 0))
 	node, state := p.BlockParser.Open(parent, reader, pc)
+	if node != nil && fix > 0 {
+		if rec.posFix == nil {
+			rec.posFix = map[gast.Node]int{}
+		}
+		rec.posFix[node] = fix
+	}
 	if b, ok := node.(*annotationBlock); ok {
 		rec.tagLevel += b.token.Nesting
 	}
@@ -292,7 +310,7 @@ func (c *converter) startLine(n gast.Node) int {
 			return c.lineOf(n.Lines().At(0).Start)
 		}
 	}
-	return c.lineOf(n.Pos())
+	return c.lineOf(c.pos(n))
 }
 
 func (c *converter) blockMap(n gast.Node) []int {
@@ -319,7 +337,7 @@ func (c *converter) block(n gast.Node) {
 		c.inline(n, m)
 		c.push(&mdToken{Type: "paragraph_close", Tag: "p", Nesting: -1})
 	case *gast.Heading:
-		line := c.lineOf(n.Pos())
+		line := c.lineOf(c.pos(n))
 		m := []int{line, line + 1}
 		tag := "h" + strconv.Itoa(n.Level)
 		markup := strings.Repeat("#", n.Level)
@@ -327,7 +345,7 @@ func (c *converter) block(n gast.Node) {
 		c.inline(n, m)
 		c.push(&mdToken{Type: "heading_close", Tag: tag, Nesting: -1, Markup: markup})
 	case *gast.ThematicBreak:
-		line := c.lineOf(n.Pos())
+		line := c.lineOf(c.pos(n))
 		c.push(&mdToken{Type: "hr", Tag: "hr", Map: []int{line, line + 1}, Markup: c.thematicMarkup(n)})
 	case *gast.FencedCodeBlock:
 		c.fence(n)
@@ -349,7 +367,7 @@ func (c *converter) block(n gast.Node) {
 }
 
 func (c *converter) thematicMarkup(n *gast.ThematicBreak) string {
-	line := c.src[c.lineStarts[c.lineOf(n.Pos())]:]
+	line := c.src[c.lineStarts[c.lineOf(c.pos(n))]:]
 	if i := bytes.IndexByte(line, '\n'); i >= 0 {
 		line = line[:i]
 	}
@@ -363,8 +381,8 @@ func (c *converter) thematicMarkup(n *gast.ThematicBreak) string {
 }
 
 func (c *converter) fence(n *gast.FencedCodeBlock) {
-	start := c.lineOf(n.Pos())
-	pos := n.Pos()
+	start := c.lineOf(c.pos(n))
+	pos := c.pos(n)
 	marker := c.src[pos]
 	end := pos
 	for end < len(c.src) && c.src[end] == marker {
@@ -396,11 +414,11 @@ func (c *converter) fence(n *gast.FencedCodeBlock) {
 
 // fenceIndent is the opening fence's indentation within its container.
 func (c *converter) fenceIndent(n *gast.FencedCodeBlock) int {
-	b := n.Pos()
+	b := c.pos(n)
 	for b > 0 && c.src[b-1] == ' ' {
 		b--
 	}
-	return n.Pos() - b
+	return c.pos(n) - b
 }
 
 func (c *converter) fenceEnd(n *gast.FencedCodeBlock, start int) int {
@@ -415,7 +433,7 @@ func (c *converter) fenceEnd(n *gast.FencedCodeBlock, start int) int {
 			return end
 		}
 		closing = strings.TrimSpace(closing)
-		if strings.HasPrefix(closing, string(c.src[n.Pos()])) && end > start {
+		if strings.HasPrefix(closing, string(c.src[c.pos(n)])) && end > start {
 			return end + 1
 		}
 	}
