@@ -189,7 +189,8 @@ func (n *Node) Transform(ctx context.Context, config *Config) (any, error) {
 // Resolve returns a copy of the node with variables and functions in its
 // attributes replaced by their values, recursively.
 func (n *Node) Resolve(ctx context.Context, config *Config) (*Node, error) {
-	out := *n
+	a := &nodeAlloc{node: *n}
+	out := &a.node
 	out.Children = make([]*Node, len(n.Children))
 	for i, child := range n.Children {
 		c, err := child.Resolve(ctx, config)
@@ -198,20 +199,35 @@ func (n *Node) Resolve(ctx context.Context, config *Config) (*Node, error) {
 		}
 		out.Children[i] = c
 	}
-	attributes, err := resolveValue(ctx, n.Attributes, config)
-	if err != nil {
+	if err := resolveInto(ctx, &a.attributes, n.Attributes, config); err != nil {
 		return nil, err
 	}
-	out.Attributes = attributes.(*OrderedMap)
-	out.Slots = NewOrderedMap()
-	for k := range n.Slots.All() {
-		s, err := n.Slots.Get(k).(*Node).Resolve(ctx, config)
+	out.Attributes = &a.attributes
+	out.Slots = &a.slots
+	for k, slot := range n.Slots.All() {
+		s, err := slot.(*Node).Resolve(ctx, config)
 		if err != nil {
 			return nil, err
 		}
 		out.Slots.Set(k, s)
 	}
-	return &out, nil
+	return out, nil
+}
+
+// resolveInto sets out to a copy of m with its values resolved.
+func resolveInto(ctx context.Context, out, m *OrderedMap, config *Config) error {
+	if m.Len() == 0 {
+		return nil
+	}
+	out.entries = make([]mapEntry, 0, m.Len())
+	for k, x := range m.All() {
+		r, err := resolveValue(ctx, x, config)
+		if err != nil {
+			return err
+		}
+		out.Set(k, r)
+	}
+	return nil
 }
 
 // resolveValue resolves the variables and functions in a value.
@@ -238,12 +254,8 @@ func resolveValue(ctx context.Context, v any, config *Config) (any, error) {
 			return NewOrderedMap(), nil
 		}
 		out := NewOrderedMap()
-		for k, x := range v.All() {
-			r, err := resolveValue(ctx, x, config)
-			if err != nil {
-				return nil, err
-			}
-			out.Set(k, r)
+		if err := resolveInto(ctx, out, v, config); err != nil {
+			return nil, err
 		}
 		return out, nil
 	case map[string]any:

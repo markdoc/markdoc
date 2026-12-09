@@ -38,13 +38,19 @@ type Node struct {
 // NewNode returns a node with empty, non-nil attributes, children, errors,
 // lines, annotations and slots. Nil attributes or children are allowed.
 func NewNode(typ string, attributes *OrderedMap, children []*Node, tag string) *Node {
+	var node *Node
+	var slots *OrderedMap
 	if attributes == nil {
-		attributes = NewOrderedMap()
+		a := &nodeAlloc{}
+		node, slots, attributes = &a.node, &a.slots, &a.attributes
+	} else {
+		a := &nodeSlotsAlloc{}
+		node, slots = &a.node, &a.slots
 	}
 	if children == nil {
 		children = []*Node{}
 	}
-	return &Node{
+	*node = Node{
 		Type:        typ,
 		Tag:         tag,
 		Attributes:  attributes,
@@ -52,8 +58,24 @@ func NewNode(typ string, attributes *OrderedMap, children []*Node, tag string) *
 		Errors:      []ValidationError{},
 		Lines:       []int{},
 		Annotations: []AttributeValue{},
-		Slots:       NewOrderedMap(),
+		Slots:       slots,
 	}
+	return node
+}
+
+// nodeAlloc allocates a node with its slots and attributes, which are
+// usually empty, in one object.
+type nodeAlloc struct {
+	node       Node
+	slots      OrderedMap
+	attributes OrderedMap
+}
+
+// nodeSlotsAlloc allocates a node with its slots, for a node given its
+// attributes.
+type nodeSlotsAlloc struct {
+	node  Node
+	slots OrderedMap
 }
 
 // Push appends a child node.
