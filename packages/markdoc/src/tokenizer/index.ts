@@ -1,3 +1,4 @@
+import { LinkifyIt, REBuilder } from 'linkify-it';
 import type { MarkdownIt as MarkdownItParser } from 'markdown-it';
 import MarkdownIt from 'markdown-it';
 import type { Token } from '../types';
@@ -28,11 +29,25 @@ export type TokenizerOptions = {
   linkValidationOptions?: LinkPluginOptions;
 };
 
+class LinkRegexBuilder extends REBuilder {
+  get_domain() {
+    if (!this.cache.src_domain) {
+      const letter = `(?:_|${this.get_pseudo_letter().source})`;
+      this.cache.src_domain = new RegExp(
+        `(?:${this.get_xn().source}|${letter}|${letter}(?:-|${letter}){0,61}${letter})`,
+      );
+    }
+    return this.cache.src_domain;
+  }
+}
+
 export default class Tokenizer {
   private parser: MarkdownItParser;
 
   constructor(config: TokenizerOptions = {}) {
     this.parser = new MarkdownIt(config);
+    // Support URL hostnames with underscores using linkify-it's extension API.
+    this.parser.linkify = new LinkifyIt({ rebuilder: new LinkRegexBuilder() });
     this.parser.use(annotations);
     this.parser.use(frontmatter);
 
