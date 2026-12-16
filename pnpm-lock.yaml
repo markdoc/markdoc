@@ -157,6 +157,9 @@ importers:
       jest-diff:
         specifier: ^30.5.2
         version: 30.5.2
+      linkify-it:
+        specifier: 6.1.0
+        version: 6.1.0
       markdown-it:
         specifier: 15.0.3
         version: 15.0.3(patch_hash=105b98356641bf5463f97ae906b88ed1cc5de6a7eea38cbd7a3a6b2c3904fcc8)
