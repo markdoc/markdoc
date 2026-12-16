@@ -32,9 +32,14 @@ export type TokenizerOptions = {
 class LinkRegexBuilder extends REBuilder {
   get_domain() {
     if (!this.cache.src_domain) {
-      const letter = `(?:_|${this.get_pseudo_letter().source})`;
+      const ordinary = this.get_pseudo_letter().source;
+      // Only non-final labels can contain underscores, so closing emphasis
+      // delimiters cannot become part of the hostname.
+      const underscore = `_(?=(?:[-_]|${ordinary}){0,62}\\.)`;
+      const letter = `(?:${underscore}|${ordinary})`;
+      // Punycode already matches this rule; a separate branch overlaps it.
       this.cache.src_domain = new RegExp(
-        `(?:${this.get_xn().source}|${letter}|${letter}(?:-|${letter}){0,61}${letter})`,
+        `(?:${letter}|${letter}(?:-|${letter}){0,61}${letter})`,
       );
     }
     return this.cache.src_domain;

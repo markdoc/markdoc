@@ -19,6 +19,7 @@ describe('URL autolinking', () => {
     'https://service_.example.com/path',
     'https://docs.example.com/financial-connections',
     'https://box--docs-proxy.example.com/path',
+    'https://xn--bcher-kva.example/path',
   ])('links the complete URL without surrounding punctuation: %s', (url) => {
     expect(links(`See (${url}), then continue.`)).toEqual([url]);
   });
@@ -39,5 +40,35 @@ describe('URL autolinking', () => {
     expect(links('api_stage.example.com person@api_stage.example.com')).toEqual(
       ['mailto:person@api_stage.example.com'],
     );
+  });
+
+  it.each(['https://example.com', 'https://api_stage.example.com'])(
+    'preserves underscore emphasis around %s',
+    (url) => {
+      const tokens = new Tokenizer({ linkify: true })
+        .tokenize(`_${url}_`)
+        .flatMap((token) => token.children ?? []);
+      expect(tokens.map((token) => token.type)).toEqual([
+        'em_open',
+        'text',
+        'em_close',
+      ]);
+      expect(tokens[1].content).toBe(url);
+    },
+  );
+
+  it.each([
+    'https://example.com_',
+    'https://api_stage.example.com_',
+    'https://example.co_m/path',
+  ])(
+    'does not consume an underscore in the final hostname label: %s',
+    (url) => {
+      expect(links(url)).toEqual([]);
+    },
+  );
+
+  it('rejects malformed hosts with repeated punycode labels', () => {
+    expect(links(`https://${'xn--a.'.repeat(11)}xn--a-`)).toEqual([]);
   });
 });
