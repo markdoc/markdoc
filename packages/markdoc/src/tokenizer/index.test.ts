@@ -20,6 +20,10 @@ describe('URL autolinking', () => {
     'https://docs.example.com/financial-connections',
     'https://box--docs-proxy.example.com/path',
     'https://xn--bcher-kva.example/path',
+    'https://example.xn--p1ai/path',
+    'https://internal-host/path',
+    'https://[::1]:8080/path',
+    'mailto:person@api_stage.example.com',
   ])('links the complete URL without surrounding punctuation: %s', (url) => {
     expect(links(`See (${url}), then continue.`)).toEqual([url]);
   });
@@ -57,10 +61,29 @@ describe('URL autolinking', () => {
     },
   );
 
+  it('preserves emphasized URLs followed by sentence punctuation', () => {
+    const tokens = new Tokenizer({ linkify: true })
+      .tokenize('_https://api_stage.example.com_.')
+      .flatMap((token) => token.children ?? []);
+    expect(tokens.map((token) => token.type)).toEqual([
+      'em_open',
+      'text',
+      'em_close',
+      'text',
+    ]);
+    expect(tokens.map((token) => token.content)).toEqual([
+      '',
+      'https://api_stage.example.com',
+      '',
+      '.',
+    ]);
+  });
+
   it.each([
     'https://example.com_',
     'https://api_stage.example.com_',
     'https://example.co_m/path',
+    'mailto:person@api_stage.example.com_',
   ])(
     'does not consume an underscore in the final hostname label: %s',
     (url) => {
