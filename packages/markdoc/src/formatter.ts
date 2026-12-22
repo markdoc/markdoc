@@ -368,9 +368,8 @@ function* formatNode(n: Node, o: State = {}) {
       break;
     }
     case 'code': {
-      yield '`';
-      yield* formatInline(formatValue(n.attributes.content, no));
-      yield '`';
+      const content = [...formatValue(n.attributes.content, no)].join('');
+      yield formatCodeSpan(content, no);
       break;
     }
     case 's': {
