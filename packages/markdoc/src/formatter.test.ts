@@ -832,6 +832,17 @@ Package.json
     check(source, expected);
   });
 
+  it('inline code containing backticks', () => {
+    stable('Use ``a`b`` here.\n');
+    check('Type `` ` `` here.', 'Type `` ` `` here.\n');
+    check(
+      '`` ` `` starts inline code.\n\n# Next',
+      '`` ` `` starts inline code.\n\n# Next\n',
+    );
+    check('``` ``a`` ```', '` ``a`` `\n');
+    stable('- ``a`b``\n- `c`\n');
+  });
+
   it('nested fences', () => {
     const source = `
 ${'`'.repeat(4)}
