@@ -3,6 +3,11 @@ const { buildSync } = require('esbuild');
 
 const shared = {
   bundle: true,
+  // Let older browsers import Markdoc. Only formatting needs lookbehind.
+  supported: {
+    'class-static-blocks': false,
+    'regexp-lookbehind-assertions': false,
+  },
   entryPoints: ['index.ts'],
   outdir: 'dist',
   sourcemap: 'external',
