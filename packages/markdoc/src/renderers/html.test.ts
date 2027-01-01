@@ -13,6 +13,22 @@ function tag(
 }
 
 describe('HTML renderer', () => {
+  it('renders image alt as plain text', () => {
+    const cases = [
+      ['![foo *bar*](/u)', 'foo bar'],
+      ['![a `code` b](/u)', 'a code b'],
+      ['![x [link](/l) y](/u)', 'x link y'],
+      ['![a ![inner](/i) b](/u)', 'a inner b'],
+      ['![a&amp;b](/u)', 'a&amp;b'],
+    ];
+    for (const [source, alt] of cases) {
+      const html = render(Markdoc.transform(Markdoc.parse(source)));
+      expect(html).toEqual(
+        `<article><p><img src="/u" alt="${alt}"></p></article>`,
+      );
+    }
+  });
+
   it('rendering a tag', () => {
     const example = render(tag('h1', undefined, ['test'])).trim();
     expect(example).toEqual('<h1>test</h1>');
