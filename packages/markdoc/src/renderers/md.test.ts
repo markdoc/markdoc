@@ -679,8 +679,6 @@ Note with **bold**
       expect(output).toEqual(
         '[\\[x\\]](</a (b)\\\\c> "say \\"hi\\" \\&amp;") ![\\[alt\\] \\*x\\*](/i\\(1\\).png "t") [empty](<>)\n',
       );
-      // Markdoc's parser uses the raw label as alt text, so check the
-      // CommonMark interpretation directly
       const [{ children }] = markdownIt
         .parse(output, {})
         .filter((t) => t.type === 'inline');
